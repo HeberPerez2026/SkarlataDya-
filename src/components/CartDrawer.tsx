@@ -88,7 +88,7 @@ export function CartDrawer({
             </p>
             <div className="h-1.5 w-full bg-[#EAE1F4] rounded-full overflow-hidden">
               <div
-                className="h-full bg-[#7852B2] transition-all duration-300"
+                className="h-full bg-[var(--sk-primary)] transition-all duration-300"
                 style={{ width: `${progressPct}%` }}
               />
             </div>
@@ -111,7 +111,7 @@ export function CartDrawer({
               <button
                 type="button"
                 onClick={onClose}
-                className="px-5 py-2.5 min-h-[44px] bg-[#7852B2] text-white text-sm font-medium rounded-xl hover:bg-[#603D96] transition-colors cursor-pointer"
+                className="px-5 py-2.5 min-h-[44px] bg-[var(--sk-primary)] text-white text-sm font-medium rounded-xl hover:bg-[#603D96] transition-colors cursor-pointer"
               >
                 Ver catálogo
               </button>
@@ -217,7 +217,7 @@ export function CartDrawer({
             <button
               type="button"
               onClick={onProceedToCheckout}
-              className="w-full py-3.5 px-5 min-h-[48px] bg-[#7852B2] hover:bg-[#603D96] text-white text-sm font-medium rounded-xl transition-colors flex items-center justify-center gap-2 cursor-pointer"
+              className="w-full py-3.5 px-5 min-h-[48px] bg-[var(--sk-primary)] hover:bg-[#603D96] text-white text-sm font-medium rounded-xl transition-colors flex items-center justify-center gap-2 cursor-pointer"
             >
               <span>Continuar al pago seguro</span>
               <ArrowRight className="w-4 h-4" />

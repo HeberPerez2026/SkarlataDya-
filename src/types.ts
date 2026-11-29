@@ -1,9 +1,4 @@
-export type ProductCategory =
-  | 'Bolsos'
-  | 'Cartucheras'
-  | 'Estuches'
-  | 'Organizadores'
-  | 'Accesorios';
+export type ProductCategory = string;
 
 export type OrderStatus =
   | 'pendiente'
@@ -14,6 +9,106 @@ export type OrderStatus =
 
 export type PaymentMethod = 'card' | 'transfer' | 'cod';
 export type PaymentStatus = 'paid' | 'pending';
+
+export type AdminRole = 'superadmin' | 'admin';
+export type UserRole = 'superadmin' | 'admin' | 'customer';
+
+export type DisplayFontOption =
+  | 'Caveat'
+  | 'Cormorant Garamond'
+  | 'Plus Jakarta Sans';
+
+export type BannerHeightOption = 'natural' | 'compact' | 'medium' | 'tall';
+export type BannerFitOption = 'contain' | 'cover';
+export type ProductAspectOption = '4/3' | '1/1' | '3/4' | '16/9';
+export type GridColumnsOption = 2 | 3 | 4;
+export type SocialHeightOption = 'compact' | 'medium' | 'tall';
+
+export interface SiteTheme {
+  primaryColor: string;
+  primaryHoverColor: string;
+  canvasColor: string;
+  surfaceColor: string;
+  borderColor: string;
+  textColor: string;
+  mutedTextColor: string;
+  accentPinkColor: string;
+  mintColor: string;
+}
+
+export interface SiteMediaConfig {
+  bannerUrl: string;
+  bannerHeight: BannerHeightOption;
+  bannerFit: BannerFitOption;
+  productAspect: ProductAspectOption;
+  gridColumns: GridColumnsOption;
+  socialImageHeight: SocialHeightOption;
+}
+
+export interface TrustPillar {
+  title: string;
+  description: string;
+}
+
+export interface SiteTexts {
+  heroKicker: string;
+  heroTitle: string;
+  heroSubtitle: string;
+  heroPrimaryCta: string;
+  heroSecondaryCta: string;
+  trust1Title: string;
+  trust1Desc: string;
+  trust2Title: string;
+  trust2Desc: string;
+  trust3Title: string;
+  trust3Desc: string;
+  trust4Title: string;
+  trust4Desc: string;
+  catalogKicker: string;
+  catalogTitle: string;
+  socialKicker: string;
+  socialTitle: string;
+  instagramHandle: string;
+  instagramUrl: string;
+  facebookName: string;
+  facebookUrl: string;
+  whatsappGreeting: string;
+  footerSubtitle: string;
+}
+
+export interface SiteConfig {
+  brandName: string;
+  displayFont: DisplayFontOption;
+  theme: SiteTheme;
+  media: SiteMediaConfig;
+  texts: SiteTexts;
+  categories: string[];
+  updatedBy?: string;
+  updatedAt?: unknown;
+}
+
+export interface AdminUserRecord {
+  id: string;
+  uid: string;
+  email: string;
+  name: string;
+  role: AdminRole;
+  active: boolean;
+  inviteId: string;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface AdminInviteRecord {
+  id: string;
+  email: string;
+  name: string;
+  role: AdminRole;
+  active: boolean;
+  createdBy: string;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
 
 export interface Product {
   id: string;
@@ -98,4 +193,10 @@ export interface Customer {
 }
 
 export type AppView = 'store' | 'orders' | 'admin';
-export type AdminTab = 'analytics' | 'products' | 'orders' | 'customers';
+export type AdminTab =
+  | 'analytics'
+  | 'products'
+  | 'orders'
+  | 'customers'
+  | 'site'
+  | 'team';

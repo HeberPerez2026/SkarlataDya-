@@ -4,13 +4,22 @@ import {
   GoogleAuthProvider,
   signInWithPopup,
   signOut,
+  User,
 } from 'firebase/auth';
 import {
+  collection,
   doc,
+  getDoc,
   getDocFromServer,
+  getDocs,
   getFirestore,
+  query,
+  serverTimestamp,
+  setDoc,
+  where,
 } from 'firebase/firestore';
 import firebaseConfig from '../firebase-applet-config.json';
+import { AdminRole, UserRole } from './types';
 
 const app = initializeApp(firebaseConfig);
 
@@ -22,7 +31,8 @@ googleProvider.setCustomParameters({
   prompt: 'select_account',
 });
 
-export const BOOTSTRAPPED_ADMIN_EMAIL = 'turok2soe@gmail.com';
+export const BOOTSTRAPPED_SUPERADMIN_EMAIL = 'turok2soe@gmail.com';
+export const BOOTSTRAPPED_ADMIN_EMAIL = BOOTSTRAPPED_SUPERADMIN_EMAIL;
 
 export enum OperationType {
   CREATE = 'create',
@@ -95,4 +105,63 @@ export async function signInWithGoogle() {
 
 export async function signOutUser() {
   return signOut(auth);
+}
+
+export async function resolveUserRoleAndClaimInvite(
+  user: User | null
+): Promise<UserRole> {
+  if (!user || !user.email || !user.emailVerified) {
+    return 'customer';
+  }
+
+  const normalizedEmail = user.email.trim().toLowerCase();
+  if (normalizedEmail === BOOTSTRAPPED_SUPERADMIN_EMAIL) {
+    return 'superadmin';
+  }
+
+  try {
+    const adminRef = doc(db, 'admins', user.uid);
+    const adminSnap = await getDoc(adminRef);
+
+    if (adminSnap.exists()) {
+      const data = adminSnap.data();
+      if (data.active === true) {
+        return data.role === 'superadmin' ? 'superadmin' : 'admin';
+      }
+      return 'customer';
+    }
+
+    // Check if an active Superadmin invite exists for this verified Google email
+    const invitesQuery = query(
+      collection(db, 'admin_invites'),
+      where('email', '==', normalizedEmail),
+      where('active', '==', true)
+    );
+    const inviteSnap = await getDocs(invitesQuery);
+
+    if (!inviteSnap.empty) {
+      const inviteDoc = inviteSnap.docs[0];
+      const inviteData = inviteDoc.data();
+      const invitedRole: AdminRole =
+        inviteData.role === 'superadmin' ? 'superadmin' : 'admin';
+
+      await setDoc(adminRef, {
+        uid: user.uid,
+        email: normalizedEmail,
+        name: (user.displayName || inviteData.name || 'Administrador').slice(0, 100),
+        role: invitedRole,
+        active: true,
+        inviteId: inviteDoc.id,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+
+      return invitedRole;
+    }
+
+    return 'customer';
+  } catch (err) {
+    console.warn('No se pudo verificar rol administrativo:', err);
+    return 'customer';
+  }
 }

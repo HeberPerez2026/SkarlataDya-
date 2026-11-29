@@ -3,41 +3,84 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { useEffect, useState } from 'react';
+import { CSSProperties, useEffect, useMemo, useState } from 'react';
 import { onAuthStateChanged, User } from 'firebase/auth';
-import { collection, onSnapshot, query, where } from 'firebase/firestore';
+import {
+  collection,
+  doc,
+  onSnapshot,
+  query,
+  serverTimestamp,
+  setDoc,
+  updateDoc,
+  where,
+} from 'firebase/firestore';
 import { Instagram, Facebook, MessageCircle } from 'lucide-react';
 import {
   auth,
   db,
   handleFirestoreError,
   OperationType,
+  resolveUserRoleAndClaimInvite,
   testConnection,
 } from './firebase';
 import { STARTER_PRODUCTS, SOCIAL_LINKS } from './data/starterCatalog';
-import { AppView, CartItem, Product } from './types';
+import {
+  DEFAULT_CATEGORIES,
+  DEFAULT_SITE_CONFIG,
+  DISPLAY_FONT_STACKS,
+  mergeWithDefaultSiteConfig,
+} from './data/defaultSiteConfig';
+import {
+  AppView,
+  CartItem,
+  Product,
+  SiteConfig,
+  UserRole,
+} from './types';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { Navbar } from './components/Navbar';
 import { HeroSection } from './components/HeroSection';
 import { CatalogSection } from './components/CatalogSection';
 import { SocialCommunitySection } from './components/SocialCommunitySection';
 import { ProductModal } from './components/ProductModal';
+import { ProductEditorModal } from './components/ProductEditorModal';
 import { CartDrawer } from './components/CartDrawer';
 import { CheckoutModal } from './components/CheckoutModal';
 import { OrdersView } from './components/OrdersView';
 import { AdminDashboard } from './components/AdminDashboard';
+import {
+  EditorSectionTab,
+  LiveSiteEditor,
+} from './components/LiveSiteEditor';
 
 const CART_STORAGE_KEY = 'skarlata_dya_cart_v1';
 
 function StorefrontApp() {
   const [user, setUser] = useState<User | null>(null);
   const [authReady, setAuthReady] = useState(false);
+  const [userRole, setUserRole] = useState<UserRole>('customer');
+  const [roleReady, setRoleReady] = useState(false);
 
   const [activeView, setActiveView] = useState<AppView>('store');
   const [products, setProducts] = useState<Product[]>([]);
   const [loadingProducts, setLoadingProducts] = useState(true);
 
+  const [publishedConfig, setPublishedConfig] =
+    useState<SiteConfig>(DEFAULT_SITE_CONFIG);
+  const [draftConfig, setDraftConfig] =
+    useState<SiteConfig>(DEFAULT_SITE_CONFIG);
+  const [editMode, setEditMode] = useState(false);
+  const [isEditorDrawerOpen, setIsEditorDrawerOpen] = useState(true);
+  const [editorTab, setEditorTab] = useState<EditorSectionTab>('texts');
+  const [savingConfig, setSavingConfig] = useState(false);
+  const [saveFeedback, setSaveFeedback] = useState('');
+
   const [selectedProduct, setSelectedProduct] = useState<Product | null>(null);
+  const [editingProductModal, setEditingProductModal] = useState<{
+    open: boolean;
+    product: Product | null;
+  }>({ open: false, product: null });
   const [isCartOpen, setIsCartOpen] = useState(false);
   const [isCheckoutOpen, setIsCheckoutOpen] = useState(false);
 
@@ -50,6 +93,8 @@ function StorefrontApp() {
     }
   });
 
+  const canEdit = userRole === 'admin' || userRole === 'superadmin';
+
   // Persist cart locally
   useEffect(() => {
     try {
@@ -59,24 +104,52 @@ function StorefrontApp() {
     }
   }, [cart]);
 
-  // Verify Firestore connection and auth listener on startup
+  // Verify Firestore connection and auth + role listener
   useEffect(() => {
     testConnection();
-    const unsubAuth = onAuthStateChanged(auth, (currentUser) => {
+    const unsubAuth = onAuthStateChanged(auth, async (currentUser) => {
       setUser(currentUser);
       setAuthReady(true);
+      setRoleReady(false);
+      const role = await resolveUserRoleAndClaimInvite(currentUser);
+      setUserRole(role);
+      setRoleReady(true);
+      if (role === 'customer') {
+        setEditMode(false);
+      }
     });
     return () => unsubAuth();
   }, []);
 
-  // Real-time storefront catalog subscription (active products only)
+  // Real-time live storefront configuration subscription (/site_config/main)
   useEffect(() => {
-    const q = query(collection(db, 'products'), where('active', '==', true));
+    const configRef = doc(db, 'site_config', 'main');
+    const unsubConfig = onSnapshot(
+      configRef,
+      (snap) => {
+        const merged = snap.exists()
+          ? mergeWithDefaultSiteConfig(snap.data() as Partial<SiteConfig>)
+          : DEFAULT_SITE_CONFIG;
+        setPublishedConfig(merged);
+        setDraftConfig((prev) => (editMode ? prev : merged));
+      },
+      (error) => {
+        handleFirestoreError(error, OperationType.GET, 'site_config/main');
+      }
+    );
+    return () => unsubConfig();
+  }, [editMode]);
+
+  // Real-time storefront catalog subscription
+  useEffect(() => {
+    const q = canEdit
+      ? collection(db, 'products')
+      : query(collection(db, 'products'), where('active', '==', true));
+
     const unsub = onSnapshot(
       q,
       (snap) => {
         if (snap.empty) {
-          // Graceful initial storefront display before admin first seeds Firestore
           setProducts(
             STARTER_PRODUCTS.map((p) => ({
               ...p,
@@ -100,7 +173,130 @@ function StorefrontApp() {
     );
 
     return () => unsub();
-  }, []);
+  }, [canEdit]);
+
+  const isSiteDirty = useMemo(() => {
+    const clean = (cfg: SiteConfig) =>
+      JSON.stringify({
+        brandName: cfg.brandName,
+        displayFont: cfg.displayFont,
+        theme: cfg.theme,
+        media: cfg.media,
+        texts: cfg.texts,
+        categories: cfg.categories,
+      });
+    return clean(draftConfig) !== clean(publishedConfig);
+  }, [draftConfig, publishedConfig]);
+
+  const activeSiteConfig = canEdit && (editMode || activeView === 'admin')
+    ? draftConfig
+    : publishedConfig;
+
+  const themeCssVars = useMemo(
+    () =>
+      ({
+        '--sk-primary': activeSiteConfig.theme.primaryColor,
+        '--sk-primary-hover': activeSiteConfig.theme.primaryHoverColor,
+        '--sk-canvas': activeSiteConfig.theme.canvasColor,
+        '--sk-surface': activeSiteConfig.theme.surfaceColor,
+        '--sk-border': activeSiteConfig.theme.borderColor,
+        '--sk-text': activeSiteConfig.theme.textColor,
+        '--sk-muted': activeSiteConfig.theme.mutedTextColor,
+        '--sk-pink': activeSiteConfig.theme.accentPinkColor,
+        '--sk-mint': activeSiteConfig.theme.mintColor,
+        '--sk-display-font': DISPLAY_FONT_STACKS[activeSiteConfig.displayFont],
+      }) as CSSProperties,
+    [activeSiteConfig]
+  );
+
+  const handleSaveSiteConfig = async () => {
+    if (!user || !canEdit) return;
+    setSavingConfig(true);
+    setSaveFeedback('');
+
+    const sanitizedCategories = draftConfig.categories
+      .map((c) => c.trim().slice(0, 40))
+      .filter((c) => c.length >= 2)
+      .slice(0, 20);
+
+    const safeCategories =
+      sanitizedCategories.length > 0 ? sanitizedCategories : DEFAULT_CATEGORIES;
+
+    const cleanBrand = draftConfig.brandName.trim().slice(0, 80) || 'Skarlata DyA';
+
+    const payload = {
+      brandName: cleanBrand,
+      displayFont: draftConfig.displayFont,
+      theme: draftConfig.theme,
+      media: {
+        ...draftConfig.media,
+        bannerUrl:
+          draftConfig.media.bannerUrl.trim().slice(0, 500) ||
+          DEFAULT_SITE_CONFIG.media.bannerUrl,
+      },
+      texts: draftConfig.texts,
+      categories: safeCategories,
+      updatedBy: user.uid,
+      updatedAt: serverTimestamp(),
+    };
+
+    try {
+      await setDoc(doc(db, 'site_config', 'main'), payload);
+      setDraftConfig({
+        ...draftConfig,
+        brandName: cleanBrand,
+        categories: safeCategories,
+      });
+      setSaveFeedback('Cambios publicados');
+      window.setTimeout(() => setSaveFeedback(''), 2500);
+    } catch (err) {
+      handleFirestoreError(err, OperationType.WRITE, 'site_config/main');
+    } finally {
+      setSavingConfig(false);
+    }
+  };
+
+  const handleToggleEditMode = async () => {
+    if (!canEdit) return;
+    if (editMode) {
+      // Rapid switch from "Modo Edición" -> "Modo Listo"
+      if (isSiteDirty) {
+        await handleSaveSiteConfig();
+      }
+      setEditMode(false);
+    } else {
+      setDraftConfig(publishedConfig);
+      setActiveView('store');
+      setEditMode(true);
+      setIsEditorDrawerOpen(true);
+    }
+  };
+
+  const handleEnterLiveEditMode = (tab: EditorSectionTab = 'texts') => {
+    if (!canEdit) return;
+    setEditorTab(tab);
+    setActiveView('store');
+    setEditMode(true);
+    setIsEditorDrawerOpen(true);
+  };
+
+  const handleEditSection = (tab: EditorSectionTab) => {
+    setEditorTab(tab);
+    setIsEditorDrawerOpen(true);
+  };
+
+  const handleQuickStockDelta = async (product: Product, delta: number) => {
+    if (!canEdit || product.isStarterOnly) return;
+    const nextStock = Math.max(0, product.stock + delta);
+    try {
+      await updateDoc(doc(db, 'products', product.id), {
+        stock: nextStock,
+        updatedAt: serverTimestamp(),
+      });
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, `products/${product.id}`);
+    }
+  };
 
   const handleNavigate = (view: AppView, sectionId?: string) => {
     setActiveView(view);
@@ -197,18 +393,28 @@ function StorefrontApp() {
   const totalCartCount = cart.reduce((sum, item) => sum + item.quantity, 0);
 
   return (
-    <div className="min-h-screen flex flex-col bg-[#FCFAFE] text-[#1E1B24] pb-16 md:pb-0">
+    <div
+      style={themeCssVars}
+      className="min-h-screen flex flex-col bg-[var(--sk-canvas)] text-[var(--sk-text)] pb-16 md:pb-0"
+    >
       <Navbar
+        brandName={activeSiteConfig.brandName}
         activeView={activeView}
         onNavigate={handleNavigate}
         cartCount={totalCartCount}
         onOpenCart={() => setIsCartOpen(true)}
+        canEdit={canEdit}
+        editMode={editMode}
+        onToggleEditMode={handleToggleEditMode}
       />
 
       <main className="flex-1">
         {activeView === 'store' && (
           <>
             <HeroSection
+              siteConfig={activeSiteConfig}
+              editMode={canEdit && editMode}
+              onEditSection={handleEditSection}
               onExploreCatalog={() => handleNavigate('store', 'catalogo')}
               onOpenCustomGuide={() => {
                 const firstCustomizable =
@@ -223,11 +429,25 @@ function StorefrontApp() {
             <CatalogSection
               products={products}
               loading={loadingProducts}
+              siteConfig={activeSiteConfig}
+              editMode={canEdit && editMode}
+              onEditSection={handleEditSection}
+              onEditProduct={(prod) =>
+                setEditingProductModal({ open: true, product: prod })
+              }
+              onNewProduct={() =>
+                setEditingProductModal({ open: true, product: null })
+              }
+              onQuickStockDelta={handleQuickStockDelta}
               onSelectProduct={(prod) => setSelectedProduct(prod)}
               onQuickAdd={handleQuickAdd}
             />
 
-            <SocialCommunitySection />
+            <SocialCommunitySection
+              siteConfig={activeSiteConfig}
+              editMode={canEdit && editMode}
+              onEditSection={handleEditSection}
+            />
           </>
         )}
 
@@ -243,49 +463,68 @@ function StorefrontApp() {
           <AdminDashboard
             user={user}
             authReady={authReady}
+            userRole={userRole}
+            roleReady={roleReady}
+            products={products}
+            draftConfig={draftConfig}
+            onChangeDraft={setDraftConfig}
+            onSaveSiteConfig={handleSaveSiteConfig}
+            onResetSiteConfig={() => setDraftConfig(DEFAULT_SITE_CONFIG)}
+            savingSiteConfig={savingConfig}
+            isSiteDirty={isSiteDirty}
+            siteSaveFeedback={saveFeedback}
+            editMode={editMode}
+            onEnterLiveEditMode={handleEnterLiveEditMode}
+            onToggleEditMode={handleToggleEditMode}
+            onOpenNewProduct={() =>
+              setEditingProductModal({ open: true, product: null })
+            }
+            onOpenEditProduct={(prod) =>
+              setEditingProductModal({ open: true, product: prod })
+            }
             onGoToStore={() => handleNavigate('store')}
           />
         )}
       </main>
 
       {/* Clean Editorial Footer */}
-      <footer className="border-t border-[#E7DCF5] bg-white py-8">
+      <footer className="border-t border-[var(--sk-border)] bg-[var(--sk-surface)] py-8">
         <div className="max-w-6xl mx-auto px-4 sm:px-6 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
           <div>
-            <p className="font-display text-2xl font-bold text-[#1E1B24]">
-              Skarlata DyA
+            <p className="font-display text-2xl font-bold text-[var(--sk-text)]">
+              {activeSiteConfig.brandName}
             </p>
-            <p className="text-xs text-[#5A506B] mt-0.5">
-              Diseño artesanal · www.skarlatadya.com.ar
+            <p className="text-xs text-[var(--sk-muted)] mt-0.5">
+              {activeSiteConfig.texts.footerSubtitle}
             </p>
           </div>
 
-          <div className="flex flex-wrap items-center gap-4 text-xs font-medium text-[#5A506B]">
+          <div className="flex flex-wrap items-center gap-4 text-xs font-medium text-[var(--sk-muted)]">
             <a
-              href={SOCIAL_LINKS.instagramUrl}
+              href={activeSiteConfig.texts.instagramUrl}
               target="_blank"
               rel="noopener noreferrer"
-              className="inline-flex items-center gap-1.5 hover:text-[#7852B2] transition-colors"
+              className="inline-flex items-center gap-1.5 hover:text-[var(--sk-primary)] transition-colors"
             >
               <Instagram className="w-4 h-4" />
-              <span>@skarlatadya</span>
+              <span>{activeSiteConfig.texts.instagramHandle}</span>
             </a>
             <a
-              href={SOCIAL_LINKS.facebookUrl}
+              href={activeSiteConfig.texts.facebookUrl}
               target="_blank"
               rel="noopener noreferrer"
-              className="inline-flex items-center gap-1.5 hover:text-[#7852B2] transition-colors"
+              className="inline-flex items-center gap-1.5 hover:text-[var(--sk-primary)] transition-colors"
             >
               <Facebook className="w-4 h-4" />
-              <span>Skarlata Dya</span>
+              <span>{activeSiteConfig.texts.facebookName}</span>
             </a>
             <a
               href={`${SOCIAL_LINKS.whatsappBaseUrl}?text=${encodeURIComponent(
-                'Hola Skarlata DyA! Quiero hacer una consulta.'
+                activeSiteConfig.texts.whatsappGreeting
               )}`}
               target="_blank"
               rel="noopener noreferrer"
-              className="inline-flex items-center gap-1.5 hover:text-[#7852B2] transition-colors"
+              className="inline-flex items-center gap-1.5 hover:text-[var(--sk-primary)] transition-colors"
             >
               <MessageCircle className="w-4 h-4" />
               <span>WhatsApp</span>
@@ -293,6 +532,25 @@ function StorefrontApp() {
           </div>
         </div>
       </footer>
+
+      {/* Floating Live Editor Dock (when Modo Edición is active on storefront) */}
+      {canEdit && editMode && activeView === 'store' && (
+        <LiveSiteEditor
+          draftConfig={draftConfig}
+          onChangeDraft={setDraftConfig}
+          activeTab={editorTab}
+          onTabChange={setEditorTab}
+          isDrawerOpen={isEditorDrawerOpen}
+          onToggleDrawer={() => setIsEditorDrawerOpen((o) => !o)}
+          onSave={handleSaveSiteConfig}
+          onFinishToReadyMode={handleToggleEditMode}
+          onDiscardDraft={() => setDraftConfig(publishedConfig)}
+          onResetDefaults={() => setDraftConfig(DEFAULT_SITE_CONFIG)}
+          saving={savingConfig}
+          isDirty={isSiteDirty}
+          saveFeedback={saveFeedback}
+        />
+      )}
 
       {/* Modals & Drawers */}
       <ProductModal
@@ -302,6 +560,13 @@ function StorefrontApp() {
           handleAddToCart(payload);
           setIsCartOpen(true);
         }}
+      />
+
+      <ProductEditorModal
+        isOpen={editingProductModal.open}
+        onClose={() => setEditingProductModal({ open: false, product: null })}
+        product={editingProductModal.product}
+        categories={activeSiteConfig.categories}
       />
 
       <CartDrawer

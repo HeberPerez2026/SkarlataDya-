@@ -20,6 +20,19 @@
   --color-mint-600: #2E7D6B;
 }
 
+:root {
+  --sk-primary: #7852B2;
+  --sk-primary-hover: #603D96;
+  --sk-canvas: #FCFAFE;
+  --sk-surface: #FFFFFF;
+  --sk-border: #E7DCF5;
+  --sk-text: #1E1B24;
+  --sk-muted: #5A506B;
+  --sk-pink: #D9689A;
+  --sk-mint: #2E7D6B;
+  --sk-display-font: "Caveat", cursive;
+}
+
 @layer base {
   html {
     font-family: var(--font-sans);
@@ -27,7 +40,7 @@
   }
 
   .font-display {
-    font-family: var(--font-display);
+    font-family: var(--sk-display-font, var(--font-display));
   }
 
   .tabular-nums {

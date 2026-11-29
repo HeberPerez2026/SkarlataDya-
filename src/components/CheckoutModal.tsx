@@ -409,7 +409,7 @@ export function CheckoutModal({
                   handleCloseAfterConfirm();
                   onViewOrders();
                 }}
-                className="px-6 py-3 min-h-[46px] bg-[#7852B2] hover:bg-[#603D96] text-white text-sm font-medium rounded-xl transition-colors cursor-pointer"
+                className="px-6 py-3 min-h-[46px] bg-[var(--sk-primary)] hover:bg-[var(--sk-primary-hover)] text-white text-sm font-medium rounded-xl transition-colors cursor-pointer"
               >
                 Ver estado en Mis Pedidos
               </button>
@@ -704,7 +704,7 @@ export function CheckoutModal({
               <button
                 type="submit"
                 disabled={submitting}
-                className="px-6 py-3.5 min-h-[48px] bg-[#7852B2] hover:bg-[#603D96] disabled:bg-[#B8A4CF] text-white text-sm font-medium rounded-xl transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                className="px-6 py-3.5 min-h-[48px] bg-[var(--sk-primary)] hover:bg-[var(--sk-primary-hover)] disabled:bg-[#B8A4CF] text-white text-sm font-medium rounded-xl transition-colors whitespace-nowrap shrink-0 cursor-pointer"
               >
                 {submitting
                   ? 'Procesando pedido...'

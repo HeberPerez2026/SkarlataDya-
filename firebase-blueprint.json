@@ -13,8 +13,9 @@
         },
         "category": {
           "type": "string",
-          "enum": ["Bolsos", "Cartucheras", "Estuches", "Organizadores", "Accesorios"],
-          "description": "Product category."
+          "minLength": 2,
+          "maxLength": 40,
+          "description": "Dynamic product category configured by admins."
         },
         "description": {
           "type": "string",
@@ -265,7 +266,7 @@
     },
     "AdminUser": {
       "title": "AdminUser",
-      "description": "Authorized administrator identity record.",
+      "description": "Active administrator or superadmin role record.",
       "type": "object",
       "properties": {
         "uid": {
@@ -279,16 +280,120 @@
           "minLength": 3,
           "maxLength": 150
         },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
         "role": {
           "type": "string",
-          "enum": ["admin"]
+          "enum": ["superadmin", "admin"]
+        },
+        "active": {
+          "type": "boolean"
+        },
+        "inviteId": {
+          "type": "string",
+          "maxLength": 128
         },
         "createdAt": {
           "type": "string",
           "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
         }
       },
-      "required": ["uid", "email", "role", "createdAt"]
+      "required": ["uid", "email", "name", "role", "active", "inviteId", "createdAt", "updatedAt"]
+    },
+    "AdminInvite": {
+      "title": "AdminInvite",
+      "description": "Email-based admin invitation created by superadmin.",
+      "type": "object",
+      "properties": {
+        "email": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 150
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "role": {
+          "type": "string",
+          "enum": ["superadmin", "admin"]
+        },
+        "active": {
+          "type": "boolean"
+        },
+        "createdBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["email", "name", "role", "active", "createdBy", "createdAt", "updatedAt"]
+    },
+    "SiteConfig": {
+      "title": "SiteConfig",
+      "description": "Live storefront visual configuration (texts, theme colors, media sizes, categories).",
+      "type": "object",
+      "properties": {
+        "brandName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "displayFont": {
+          "type": "string",
+          "enum": ["Caveat", "Cormorant Garamond", "Plus Jakarta Sans"]
+        },
+        "theme": {
+          "type": "object"
+        },
+        "media": {
+          "type": "object"
+        },
+        "texts": {
+          "type": "object"
+        },
+        "categories": {
+          "type": "array",
+          "description": "Ordered list of active storefront categories (max 20)."
+        },
+        "updatedBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "brandName",
+        "displayFont",
+        "theme",
+        "media",
+        "texts",
+        "categories",
+        "updatedBy",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -314,7 +419,19 @@
       "schema": {
         "$ref": "#/entities/AdminUser"
       },
-      "description": "Admin role registry; readable only by admins and immutable from non-admin clients."
+      "description": "Admin and superadmin role registry; managed by superadmin and claimable via valid invite."
+    },
+    "/admin_invites/{inviteId}": {
+      "schema": {
+        "$ref": "#/entities/AdminInvite"
+      },
+      "description": "Admin invitations created by superadmin; invitees can read their own email invite to claim access."
+    },
+    "/site_config/{configId}": {
+      "schema": {
+        "$ref": "#/entities/SiteConfig"
+      },
+      "description": "Publicly readable site theme, texts, media sizes, and categories; writable only by admins and superadmins."
     }
   }
 }

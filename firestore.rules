@@ -26,14 +26,24 @@ service cloud.firestore {
       return isSignedIn() && request.auth.token.email_verified == true;
     }
 
-    function isBootstrappedAdmin() {
+    function isBootstrappedSuperAdmin() {
       return isVerifiedUser() && request.auth.token.email == 'turok2soe@gmail.com';
     }
 
-    function isAdmin() {
-      return isBootstrappedAdmin() || (
+    function isSuperAdmin() {
+      return isBootstrappedSuperAdmin() || (
         isVerifiedUser() &&
-        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/admins/$(request.auth.uid)).data.role == 'superadmin' &&
+        get(/databases/$(database)/documents/admins/$(request.auth.uid)).data.active == true
+      );
+    }
+
+    function isAdmin() {
+      return isBootstrappedSuperAdmin() || (
+        isVerifiedUser() &&
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/admins/$(request.auth.uid)).data.active == true
       );
     }
 
@@ -59,7 +69,7 @@ service cloud.firestore {
           'active', 'salesCount', 'createdAt', 'updatedAt'
         ]) &&
         data.name is string && data.name.size() >= 2 && data.name.size() <= 100 &&
-        data.category in ['Bolsos', 'Cartucheras', 'Estuches', 'Organizadores', 'Accesorios'] &&
+        data.category is string && data.category.size() >= 2 && data.category.size() <= 40 &&
         data.description is string && data.description.size() >= 5 && data.description.size() <= 600 &&
         (data.price is int || data.price is float) && data.price > 0 && data.price <= 10000000 &&
         data.stock is int && data.stock >= 0 && data.stock <= 100000 &&
@@ -137,12 +147,56 @@ service cloud.firestore {
     }
 
     function isValidAdminUser(data) {
-      return data.keys().hasAll(['uid', 'email', 'role', 'createdAt']) &&
-        data.keys().hasOnly(['uid', 'email', 'role', 'createdAt']) &&
+      return data.keys().hasAll([
+          'uid', 'email', 'name', 'role', 'active', 'inviteId', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'uid', 'email', 'name', 'role', 'active', 'inviteId', 'createdAt', 'updatedAt'
+        ]) &&
         isValidId(data.uid) &&
         data.email is string && data.email.size() >= 3 && data.email.size() <= 150 &&
-        data.role == 'admin' &&
-        data.createdAt is timestamp;
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 100 &&
+        data.role in ['superadmin', 'admin'] &&
+        data.active is bool &&
+        data.inviteId is string && data.inviteId.size() <= 128 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidAdminInvite(data) {
+      return data.keys().hasAll([
+          'email', 'name', 'role', 'active', 'createdBy', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'email', 'name', 'role', 'active', 'createdBy', 'createdAt', 'updatedAt'
+        ]) &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 150 &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 100 &&
+        data.role in ['superadmin', 'admin'] &&
+        data.active is bool &&
+        isValidId(data.createdBy) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidSiteConfig(data) {
+      return data.keys().hasAll([
+          'brandName', 'displayFont', 'theme', 'media',
+          'texts', 'categories', 'updatedBy', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'brandName', 'displayFont', 'theme', 'media',
+          'texts', 'categories', 'updatedBy', 'updatedAt'
+        ]) &&
+        data.brandName is string && data.brandName.size() >= 1 && data.brandName.size() <= 80 &&
+        data.displayFont in ['Caveat', 'Cormorant Garamond', 'Plus Jakarta Sans'] &&
+        data.theme is map && data.theme.size() <= 16 &&
+        data.media is map && data.media.size() <= 12 &&
+        data.texts is map && data.texts.size() <= 40 &&
+        data.categories is list && data.categories.size() >= 1 && data.categories.size() <= 20 &&
+        data.categories[0] is string && data.categories[0].size() >= 2 && data.categories[0].size() <= 40 &&
+        isValidId(data.updatedBy) &&
+        data.updatedAt is timestamp;
     }
 
     // ------------------------------------------------------------------
@@ -152,7 +206,7 @@ service cloud.firestore {
     // Products Catalog
     match /products/{productId} {
       allow get: if isValidId(productId) && (existing().active == true || isAdmin());
-      allow list: if resource.data.active == true || isBootstrappedAdmin();
+      allow list: if resource.data.active == true || isAdmin();
 
       allow create: if isValidId(productId) &&
         isValidProduct(incoming()) &&
@@ -182,7 +236,7 @@ service cloud.firestore {
         existing().userId == request.auth.uid || isAdmin()
       );
       allow list: if isVerifiedUser() && (
-        resource.data.userId == request.auth.uid || isBootstrappedAdmin()
+        resource.data.userId == request.auth.uid || isAdmin()
       );
 
       allow create: if isValidId(orderId) &&
@@ -201,7 +255,6 @@ service cloud.firestore {
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time && (
           isAdmin() || (
-            // Customer can only cancel their own order before shipment
             existing().userId == request.auth.uid &&
             existing().status == 'pendiente' &&
             incoming().status == 'cancelado' &&
@@ -218,7 +271,7 @@ service cloud.firestore {
         customerId == request.auth.uid || isAdmin()
       );
       allow list: if isVerifiedUser() && (
-        resource.data.uid == request.auth.uid || isBootstrappedAdmin()
+        resource.data.uid == request.auth.uid || isAdmin()
       );
 
       allow create: if isValidId(customerId) &&
@@ -252,21 +305,88 @@ service cloud.firestore {
       allow delete: if isValidId(customerId) && isAdmin();
     }
 
-    // Admin Registry
+    // Active Admin & Superadmin Registry
     match /admins/{adminId} {
-      allow get: if isValidId(adminId) && isAdmin();
-      allow list: if isBootstrappedAdmin();
+      allow get: if isValidId(adminId) && isVerifiedUser() && (
+        adminId == request.auth.uid || isSuperAdmin()
+      );
+      allow list: if isSuperAdmin();
+
       allow create: if isValidId(adminId) &&
-        isBootstrappedAdmin() &&
+        isVerifiedUser() &&
         isValidAdminUser(incoming()) &&
         incoming().uid == adminId &&
-        incoming().createdAt == request.time;
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time && (
+          isSuperAdmin() || (
+            // Invited admin claiming their seat using an active Superadmin invite
+            adminId == request.auth.uid &&
+            incoming().email == request.auth.token.email &&
+            incoming().active == true &&
+            isValidId(incoming().inviteId) &&
+            exists(/databases/$(database)/documents/admin_invites/$(incoming().inviteId)) &&
+            get(/databases/$(database)/documents/admin_invites/$(incoming().inviteId)).data.email == request.auth.token.email &&
+            get(/databases/$(database)/documents/admin_invites/$(incoming().inviteId)).data.active == true &&
+            incoming().role == get(/databases/$(database)/documents/admin_invites/$(incoming().inviteId)).data.role
+          )
+        );
+
       allow update: if isValidId(adminId) &&
-        isBootstrappedAdmin() &&
+        isSuperAdmin() &&
         isValidAdminUser(incoming()) &&
         incoming().uid == existing().uid &&
-        incoming().createdAt == existing().createdAt;
-      allow delete: if isValidId(adminId) && isBootstrappedAdmin();
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time;
+
+      allow delete: if isValidId(adminId) && isSuperAdmin();
+    }
+
+    // Admin Invites (Managed by Superadmin, claimed by matching verified email)
+    match /admin_invites/{inviteId} {
+      allow get: if isValidId(inviteId) && isVerifiedUser() && (
+        isSuperAdmin() || existing().email == request.auth.token.email
+      );
+      allow list: if isVerifiedUser() && (
+        isSuperAdmin() || resource.data.email == request.auth.token.email
+      );
+
+      allow create: if isValidId(inviteId) &&
+        isSuperAdmin() &&
+        isValidAdminInvite(incoming()) &&
+        incoming().createdBy == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isValidId(inviteId) &&
+        isSuperAdmin() &&
+        isValidAdminInvite(incoming()) &&
+        incoming().createdBy == existing().createdBy &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time;
+
+      allow delete: if isValidId(inviteId) && isSuperAdmin();
+    }
+
+    // Live Storefront Configuration (Theme, Texts, Media Sizes, Categories)
+    match /site_config/{configId} {
+      allow get: if isValidId(configId) && configId == 'main';
+      allow list: if false;
+
+      allow create: if isValidId(configId) &&
+        configId == 'main' &&
+        isAdmin() &&
+        isValidSiteConfig(incoming()) &&
+        incoming().updatedBy == request.auth.uid &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isValidId(configId) &&
+        configId == 'main' &&
+        isAdmin() &&
+        isValidSiteConfig(incoming()) &&
+        incoming().updatedBy == request.auth.uid &&
+        incoming().updatedAt == request.time;
+
+      allow delete: if false;
     }
   }
 }

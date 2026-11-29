@@ -118,7 +118,7 @@ export function OrdersView({
           <button
             type="button"
             onClick={() => signInWithGoogle()}
-            className="inline-flex items-center justify-center gap-2 px-6 py-3 min-h-[46px] bg-[#7852B2] hover:bg-[#603D96] text-white text-sm font-medium rounded-xl transition-colors cursor-pointer"
+            className="inline-flex items-center justify-center gap-2 px-6 py-3 min-h-[46px] bg-[var(--sk-primary)] hover:bg-[var(--sk-primary-hover)] text-white text-sm font-medium rounded-xl transition-colors cursor-pointer"
           >
             <LogIn className="w-4 h-4" />
             <span>Ingresar con Google</span>
@@ -160,7 +160,7 @@ export function OrdersView({
           <button
             type="button"
             onClick={onGoToCatalog}
-            className="px-5 py-2.5 min-h-[44px] bg-[#7852B2] hover:bg-[#603D96] text-white text-sm font-medium rounded-xl transition-colors cursor-pointer"
+            className="px-5 py-2.5 min-h-[44px] bg-[var(--sk-primary)] hover:bg-[var(--sk-primary-hover)] text-white text-sm font-medium rounded-xl transition-colors cursor-pointer"
           >
             Explorar catálogo
           </button>

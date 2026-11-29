@@ -1,0 +1,961 @@
+import { useState } from 'react';
+import {
+  Type,
+  Palette,
+  Image as ImageIcon,
+  FolderTree,
+  Check,
+  RotateCcw,
+  Plus,
+  Trash2,
+  ArrowUp,
+  ArrowDown,
+  ChevronDown,
+  ChevronUp,
+  Eye,
+  Save,
+  X,
+} from 'lucide-react';
+import {
+  BannerFitOption,
+  BannerHeightOption,
+  DisplayFontOption,
+  GridColumnsOption,
+  ProductAspectOption,
+  SiteConfig,
+  SiteTexts,
+  SiteTheme,
+  SocialHeightOption,
+} from '../types';
+import { THEME_PRESETS } from '../data/defaultSiteConfig';
+import {
+  PRESET_PRODUCT_IMAGES,
+  TOP_BANNER_IMAGE_URL,
+} from '../data/starterCatalog';
+import { SafeImage } from './SafeImage';
+
+export type EditorSectionTab = 'texts' | 'theme' | 'media' | 'categories';
+
+interface SiteConfigEditorContentProps {
+  draftConfig: SiteConfig;
+  onChangeDraft: (next: SiteConfig) => void;
+  activeTab: EditorSectionTab;
+  onTabChange: (tab: EditorSectionTab) => void;
+  onSave: () => Promise<void>;
+  onResetDefaults: () => void;
+  saving: boolean;
+  isDirty: boolean;
+  saveFeedback?: string;
+}
+
+const THEME_COLOR_FIELDS: { key: keyof SiteTheme; label: string }[] = [
+  { key: 'primaryColor', label: 'Color principal (botones y acentos)' },
+  { key: 'primaryHoverColor', label: 'Color principal activo / hover' },
+  { key: 'canvasColor', label: 'Fondo general de la página' },
+  { key: 'surfaceColor', label: 'Fondo de tarjetas y modales' },
+  { key: 'borderColor', label: 'Líneas y bordes sutiles' },
+  { key: 'textColor', label: 'Texto principal (títulos)' },
+  { key: 'mutedTextColor', label: 'Texto secundario (descripciones)' },
+  { key: 'accentPinkColor', label: 'Acento rosa pastel' },
+  { key: 'mintColor', label: 'Acento menta / éxito' },
+];
+
+export function SiteConfigEditorContent({
+  draftConfig,
+  onChangeDraft,
+  activeTab,
+  onTabChange,
+  onSave,
+  onResetDefaults,
+  saving,
+  isDirty,
+  saveFeedback,
+}: SiteConfigEditorContentProps) {
+  const [newCategoryName, setNewCategoryName] = useState('');
+
+  const updateText = (key: keyof SiteTexts, value: string) => {
+    onChangeDraft({
+      ...draftConfig,
+      texts: {
+        ...draftConfig.texts,
+        [key]: value,
+      },
+    });
+  };
+
+  const updateTheme = (key: keyof SiteTheme, value: string) => {
+    onChangeDraft({
+      ...draftConfig,
+      theme: {
+        ...draftConfig.theme,
+        [key]: value,
+      },
+    });
+  };
+
+  const handleAddCategory = () => {
+    const clean = newCategoryName.trim().slice(0, 40);
+    if (clean.length < 2) return;
+    if (
+      draftConfig.categories.some(
+        (c) => c.toLowerCase() === clean.toLowerCase()
+      )
+    ) {
+      setNewCategoryName('');
+      return;
+    }
+    if (draftConfig.categories.length >= 20) return;
+    onChangeDraft({
+      ...draftConfig,
+      categories: [...draftConfig.categories, clean],
+    });
+    setNewCategoryName('');
+  };
+
+  const handleRenameCategory = (index: number, value: string) => {
+    const updated = [...draftConfig.categories];
+    updated[index] = value.slice(0, 40);
+    onChangeDraft({
+      ...draftConfig,
+      categories: updated,
+    });
+  };
+
+  const handleMoveCategory = (index: number, direction: -1 | 1) => {
+    const target = index + direction;
+    if (target < 0 || target >= draftConfig.categories.length) return;
+    const updated = [...draftConfig.categories];
+    const [item] = updated.splice(index, 1);
+    updated.splice(target, 0, item);
+    onChangeDraft({
+      ...draftConfig,
+      categories: updated,
+    });
+  };
+
+  const handleDeleteCategory = (index: number) => {
+    if (draftConfig.categories.length <= 1) return;
+    onChangeDraft({
+      ...draftConfig,
+      categories: draftConfig.categories.filter((_, idx) => idx !== index),
+    });
+  };
+
+  const tabBtnClass = (tab: EditorSectionTab) =>
+    `inline-flex items-center gap-1.5 px-3 py-2 min-h-[38px] rounded-xl text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+      activeTab === tab
+        ? 'bg-[var(--sk-primary)] text-white'
+        : 'bg-[var(--sk-surface)] border border-[var(--sk-border)] text-[var(--sk-muted)] hover:text-[var(--sk-text)]'
+    }`;
+
+  return (
+    <div className="space-y-4">
+      {/* Sub-navigation Tabs */}
+      <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
+        <button
+          type="button"
+          onClick={() => onTabChange('texts')}
+          className={tabBtnClass('texts')}
+        >
+          <Type className="w-3.5 h-3.5" />
+          <span>Textos</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => onTabChange('theme')}
+          className={tabBtnClass('theme')}
+        >
+          <Palette className="w-3.5 h-3.5" />
+          <span>Colores y Fuente</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => onTabChange('media')}
+          className={tabBtnClass('media')}
+        >
+          <ImageIcon className="w-3.5 h-3.5" />
+          <span>Fotos y Tamaños</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => onTabChange('categories')}
+          className={tabBtnClass('categories')}
+        >
+          <FolderTree className="w-3.5 h-3.5" />
+          <span>Categorías ({draftConfig.categories.length})</span>
+        </button>
+      </div>
+
+      {/* PANEL 1: TEXTS */}
+      {activeTab === 'texts' && (
+        <div className="space-y-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label className="block text-xs font-medium text-[var(--sk-text)] mb-1">
+                Nombre de marca (barra superior y pie)
+              </label>
+              <input
+                type="text"
+                maxLength={80}
+                value={draftConfig.brandName}
+                onChange={(e) =>
+                  onChangeDraft({ ...draftConfig, brandName: e.target.value })
+                }
+                className="w-full px-3 py-2 min-h-[40px] bg-[var(--sk-canvas)] border border-[var(--sk-border)] rounded-xl text-sm text-[var(--sk-text)] focus:outline-none focus:border-[var(--sk-primary)]"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-[var(--sk-text)] mb-1">
+                Epígrafe superior (Kicker portada)
+              </label>
+              <input
+                type="text"
+                maxLength={100}
+                value={draftConfig.texts.heroKicker}
+                onChange={(e) => updateText('heroKicker', e.target.value)}
+                className="w-full px-3 py-2 min-h-[40px] bg-[var(--sk-canvas)] border border-[var(--sk-border)] rounded-xl text-sm text-[var(--sk-text)] focus:outline-none focus:border-[var(--sk-primary)]"
+              />
+            </div>
+          </div>
+
+          <div>
+            <label className="block text-xs font-medium text-[var(--sk-text)] mb-1">
+              Título principal de portada
+            </label>
+            <input
+              type="text"
+              maxLength={160}
+              value={draftConfig.texts.heroTitle}
+              onChange={(e) => updateText('heroTitle', e.target.value)}
+              className="w-full px-3 py-2 min-h-[40px] bg-[var(--sk-canvas)] border border-[var(--sk-border)] rounded-xl text-sm text-[var(--sk-text)] focus:outline-none focus:border-[var(--sk-primary)]"
+            />
+          </div>
+
+          <div>
+            <label className="block text-xs font-medium text-[var(--sk-text)] mb-1">
+              Subtítulo descriptivo de portada
+            </label>
+            <textarea
+              rows={2}
+              maxLength={320}
+              value={draftConfig.texts.heroSubtitle}
+              onChange={(e) => updateText('heroSubtitle', e.target.value)}
+              className="w-full px-3 py-2 bg-[var(--sk-canvas)] border border-[var(--sk-border)] rounded-xl text-sm text-[var(--sk-text)] focus:outline-none focus:border-[var(--sk-primary)]"
+            />
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label className="block text-xs font-medium text-[var(--sk-text)] mb-1">
+                Botón primario portada
+              </label>
+              <input
+                type="text"
+                maxLength={60}
+                value={draftConfig.texts.heroPrimaryCta}
+                onChange={(e) => updateText('heroPrimaryCta', e.target.value)}
+                className="w-full px-3 py-2 min-h-[40px] bg-[var(--sk-canvas)] border border-[var(--sk-border)] rounded-xl text-sm text-[var(--sk-text)]"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-[var(--sk-text)] mb-1">
+                Botón secundario portada
+              </label>
+              <input
+                type="text"
+                maxLength={60}
+                value={draftConfig.texts.heroSecondaryCta}
+                onChange={(e) => updateText('heroSecondaryCta', e.target.value)}
+                className="w-full px-3 py-2 min-h-[40px] bg-[var(--sk-canvas)] border border-[var(--sk-border)] rounded-xl text-sm text-[var(--sk-text)]"
+              />
+            </div>
+          </div>
+
+          {/* 4 Trust Pillars */}
+          <div className="pt-3 border-t border-[var(--sk-border)]">
+            <p className="text-xs font-semibold uppercase tracking-wider text-[var(--sk-primary)] mb-2.5">
+              4 Bloques de confianza en portada
+            </p>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              {([1, 2, 3, 4] as const).map((idx) => {
+                const titleKey = `trust${idx}Title` as keyof SiteTexts;
+                const descKey = `trust${idx}Desc` as keyof SiteTexts;
+                return (
+                  <div
+                    key={idx}
+                    className="p-3 bg-[var(--sk-canvas)] border border-[var(--sk-border)] rounded-xl space-y-2"
+                  >
+                    <input
+                      type="text"
+                      maxLength={60}
+                      value={draftConfig.texts[titleKey]}
+                      onChange={(e) => updateText(titleKey, e.target.value)}
+                      placeholder={`Título bloque ${idx}`}
+                      className="w-full px-2.5 py-1.5 bg-[var(--sk-surface)] border border-[var(--sk-border)] rounded-lg text-xs font-semibold text-[var(--sk-text)]"
+                    />
+                    <textarea
+                      rows={2}
+                      maxLength={160}
+                      value={draftConfig.texts[descKey]}
+                      onChange={(e) => updateText(descKey, e.target.value)}
+                      placeholder={`Descripción bloque ${idx}`}
+                      className="w-full px-2.5 py-1.5 bg-[var(--sk-surface)] border border-[var(--sk-border)] rounded-lg text-xs text-[var(--sk-muted)] resize-none"
+                    />
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Catalog & Social Texts */}
+          <div className="pt-3 border-t border-[var(--sk-border)] grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label className="block text-xs font-medium text-[var(--sk-text)] mb-1">
+                Epígrafe del catálogo
+              </label>
+              <input
+                type="text"
+                maxLength={80}
+                value={draftConfig.texts.catalogKicker}
+                onChange={(e) => updateText('catalogKicker', e.target.value)}
+                className="w-full px-3 py-2 min-h-[40px] bg-[var(--sk-canvas)] border border-[var(--sk-border)] rounded-xl text-sm text-[var(--sk-text)]"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-[var(--sk-text)] mb-1">
+                Título del catálogo
+              </label>
+              <input
+                type="text"
+                maxLength={120}
+                value={draftConfig.texts.catalogTitle}
+                onChange={(e) => updateText('catalogTitle', e.target.value)}
+                className="w-full px-3 py-2 min-h-[40px] bg-[var(--sk-canvas)] border border-[var(--sk-border)] rounded-xl text-sm text-[var(--sk-text)]"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-[var(--sk-text)] mb-1">
+                Epígrafe comunidad / redes
+              </label>
+              <input
+                type="text"
+                maxLength={80}
+                value={draftConfig.texts.socialKicker}
+                onChange={(e) => updateText('socialKicker', e.target.value)}
+                className="w-full px-3 py-2 min-h-[40px] bg-[var(--sk-canvas)] border border-[var(--sk-border)] rounded-xl text-sm text-[var(--sk-text)]"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-[var(--sk-text)] mb-1">
+                Título sección redes
+              </label>
+              <input
+                type="text"
+                maxLength={120}
+                value={draftConfig.texts.socialTitle}
+                onChange={(e) => updateText('socialTitle', e.target.value)}
+                className="w-full px-3 py-2 min-h-[40px] bg-[var(--sk-canvas)] border border-[var(--sk-border)] rounded-xl text-sm text-[var(--sk-text)]"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-[var(--sk-text)] mb-1">
+                Usuario Instagram
+              </label>
+              <input
+                type="text"
+                maxLength={60}
+                value={draftConfig.texts.instagramHandle}
+                onChange={(e) => updateText('instagramHandle', e.target.value)}
+                className="w-full px-3 py-2 min-h-[40px] bg-[var(--sk-canvas)] border border-[var(--sk-border)] rounded-xl text-sm text-[var(--sk-text)]"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-[var(--sk-text)] mb-1">
+                URL Instagram
+              </label>
+              <input
+                type="url"
+                maxLength={200}
+                value={draftConfig.texts.instagramUrl}
+                onChange={(e) => updateText('instagramUrl', e.target.value)}
+                className="w-full px-3 py-2 min-h-[40px] bg-[var(--sk-canvas)] border border-[var(--sk-border)] rounded-xl text-xs font-mono text-[var(--sk-text)]"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-[var(--sk-text)] mb-1">
+                Nombre Facebook
+              </label>
+              <input
+                type="text"
+                maxLength={60}
+                value={draftConfig.texts.facebookName}
+                onChange={(e) => updateText('facebookName', e.target.value)}
+                className="w-full px-3 py-2 min-h-[40px] bg-[var(--sk-canvas)] border border-[var(--sk-border)] rounded-xl text-sm text-[var(--sk-text)]"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-[var(--sk-text)] mb-1">
+                URL Facebook
+              </label>
+              <input
+                type="url"
+                maxLength={200}
+                value={draftConfig.texts.facebookUrl}
+                onChange={(e) => updateText('facebookUrl', e.target.value)}
+                className="w-full px-3 py-2 min-h-[40px] bg-[var(--sk-canvas)] border border-[var(--sk-border)] rounded-xl text-xs font-mono text-[var(--sk-text)]"
+              />
+            </div>
+            <div className="sm:col-span-2">
+              <label className="block text-xs font-medium text-[var(--sk-text)] mb-1">
+                Texto del pie de página (Footer)
+              </label>
+              <input
+                type="text"
+                maxLength={140}
+                value={draftConfig.texts.footerSubtitle}
+                onChange={(e) => updateText('footerSubtitle', e.target.value)}
+                className="w-full px-3 py-2 min-h-[40px] bg-[var(--sk-canvas)] border border-[var(--sk-border)] rounded-xl text-sm text-[var(--sk-text)]"
+              />
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* PANEL 2: THEME COLORS & DISPLAY FONT */}
+      {activeTab === 'theme' && (
+        <div className="space-y-5">
+          <div>
+            <label className="block text-xs font-semibold uppercase tracking-wider text-[var(--sk-primary)] mb-2">
+              Tipografía principal de títulos
+            </label>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+              {(
+                [
+                  { id: 'Caveat', label: 'Caveat (Manuscrita banner)' },
+                  { id: 'Cormorant Garamond', label: 'Cormorant (Editorial)' },
+                  { id: 'Plus Jakarta Sans', label: 'Jakarta Sans (Moderna)' },
+                ] as { id: DisplayFontOption; label: string }[]
+              ).map((fontOpt) => {
+                const selected = draftConfig.displayFont === fontOpt.id;
+                return (
+                  <button
+                    key={fontOpt.id}
+                    type="button"
+                    onClick={() =>
+                      onChangeDraft({ ...draftConfig, displayFont: fontOpt.id })
+                    }
+                    className={`p-3 rounded-xl border text-left transition-colors cursor-pointer ${
+                      selected
+                        ? 'border-[var(--sk-primary)] bg-[var(--sk-canvas)]'
+                        : 'border-[var(--sk-border)] bg-[var(--sk-surface)]'
+                    }`}
+                  >
+                    <p
+                      className="text-xl font-bold text-[var(--sk-text)] leading-tight"
+                      style={{
+                        fontFamily:
+                          fontOpt.id === 'Caveat'
+                            ? '"Caveat", cursive'
+                            : fontOpt.id === 'Cormorant Garamond'
+                              ? '"Cormorant Garamond", serif'
+                              : '"Plus Jakarta Sans", sans-serif',
+                      }}
+                    >
+                      Skarlata
+                    </p>
+                    <p className="text-[11px] text-[var(--sk-muted)] mt-0.5">
+                      {fontOpt.label}
+                    </p>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <div>
+            <p className="text-xs font-semibold uppercase tracking-wider text-[var(--sk-primary)] mb-2">
+              Paletas listas en 1 clic
+            </p>
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+              {THEME_PRESETS.map((preset) => (
+                <button
+                  key={preset.name}
+                  type="button"
+                  onClick={() =>
+                    onChangeDraft({ ...draftConfig, theme: preset.theme })
+                  }
+                  className="p-2.5 rounded-xl border border-[var(--sk-border)] bg-[var(--sk-surface)] hover:border-[var(--sk-primary)] text-left transition-colors cursor-pointer"
+                >
+                  <div className="flex items-center gap-1.5 mb-1.5">
+                    <span
+                      className="w-4 h-4 rounded-full border border-black/10"
+                      style={{ backgroundColor: preset.theme.primaryColor }}
+                    />
+                    <span
+                      className="w-4 h-4 rounded-full border border-black/10"
+                      style={{ backgroundColor: preset.theme.accentPinkColor }}
+                    />
+                    <span
+                      className="w-4 h-4 rounded-full border border-black/10"
+                      style={{ backgroundColor: preset.theme.mintColor }}
+                    />
+                  </div>
+                  <p className="text-xs font-medium text-[var(--sk-text)] truncate">
+                    {preset.name}
+                  </p>
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div>
+            <p className="text-xs font-semibold uppercase tracking-wider text-[var(--sk-primary)] mb-2.5">
+              Personalizar cada color del sitio
+            </p>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              {THEME_COLOR_FIELDS.map((field) => (
+                <label
+                  key={field.key}
+                  className="flex items-center justify-between gap-3 p-2.5 bg-[var(--sk-canvas)] border border-[var(--sk-border)] rounded-xl cursor-pointer"
+                >
+                  <div className="min-w-0">
+                    <p className="text-xs font-medium text-[var(--sk-text)] truncate">
+                      {field.label}
+                    </p>
+                    <p className="text-[11px] font-mono text-[var(--sk-muted)] uppercase">
+                      {draftConfig.theme[field.key]}
+                    </p>
+                  </div>
+                  <input
+                    type="color"
+                    value={draftConfig.theme[field.key]}
+                    onChange={(e) => updateTheme(field.key, e.target.value)}
+                    className="w-9 h-9 rounded-lg border border-[var(--sk-border)] bg-transparent cursor-pointer shrink-0"
+                  />
+                </label>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* PANEL 3: MEDIA & PHOTO SIZES */}
+      {activeTab === 'media' && (
+        <div className="space-y-5">
+          <div>
+            <label className="block text-xs font-semibold uppercase tracking-wider text-[var(--sk-primary)] mb-2">
+              Imagen del banner superior
+            </label>
+            <div className="grid grid-cols-3 sm:grid-cols-6 gap-2 mb-2.5">
+              {[
+                { label: 'Banner Original Skarlata', url: TOP_BANNER_IMAGE_URL },
+                ...PRESET_PRODUCT_IMAGES,
+              ]
+                .slice(0, 6)
+                .map((img) => (
+                  <button
+                    key={img.url}
+                    type="button"
+                    onClick={() =>
+                      onChangeDraft({
+                        ...draftConfig,
+                        media: { ...draftConfig.media, bannerUrl: img.url },
+                      })
+                    }
+                    title={img.label}
+                    className={`aspect-[16/10] rounded-xl overflow-hidden border-2 cursor-pointer ${
+                      draftConfig.media.bannerUrl === img.url
+                        ? 'border-[var(--sk-primary)]'
+                        : 'border-transparent opacity-75 hover:opacity-100'
+                    }`}
+                  >
+                    <SafeImage
+                      src={img.url}
+                      alt={img.label}
+                      className="w-full h-full object-cover"
+                    />
+                  </button>
+                ))}
+            </div>
+            <input
+              type="text"
+              maxLength={500}
+              value={draftConfig.media.bannerUrl}
+              onChange={(e) =>
+                onChangeDraft({
+                  ...draftConfig,
+                  media: { ...draftConfig.media, bannerUrl: e.target.value },
+                })
+              }
+              placeholder="/assets/aistudio/... o https://..."
+              className="w-full px-3 py-2 min-h-[40px] bg-[var(--sk-canvas)] border border-[var(--sk-border)] rounded-xl text-xs font-mono text-[var(--sk-text)]"
+            />
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <label className="block text-xs font-medium text-[var(--sk-text)] mb-1.5">
+                Tamaño / altura del banner superior
+              </label>
+              <select
+                value={draftConfig.media.bannerHeight}
+                onChange={(e) =>
+                  onChangeDraft({
+                    ...draftConfig,
+                    media: {
+                      ...draftConfig.media,
+                      bannerHeight: e.target.value as BannerHeightOption,
+                    },
+                  })
+                }
+                className="w-full px-3 py-2.5 min-h-[42px] bg-[var(--sk-canvas)] border border-[var(--sk-border)] rounded-xl text-sm text-[var(--sk-text)]"
+              >
+                <option value="natural">Proporción original completa</option>
+                <option value="compact">Compacto (hasta 240 px)</option>
+                <option value="medium">Mediano (hasta 380 px)</option>
+                <option value="tall">Grande (hasta 520 px)</option>
+              </select>
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-[var(--sk-text)] mb-1.5">
+                Encuadre de foto del banner
+              </label>
+              <select
+                value={draftConfig.media.bannerFit}
+                onChange={(e) =>
+                  onChangeDraft({
+                    ...draftConfig,
+                    media: {
+                      ...draftConfig.media,
+                      bannerFit: e.target.value as BannerFitOption,
+                    },
+                  })
+                }
+                className="w-full px-3 py-2.5 min-h-[42px] bg-[var(--sk-canvas)] border border-[var(--sk-border)] rounded-xl text-sm text-[var(--sk-text)]"
+              >
+                <option value="cover">Llenar ancho (recorte suave)</option>
+                <option value="contain">Mostrar imagen entera sin recortar</option>
+              </select>
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-[var(--sk-text)] mb-1.5">
+                Tamaño / proporción de fotos del catálogo
+              </label>
+              <select
+                value={draftConfig.media.productAspect}
+                onChange={(e) =>
+                  onChangeDraft({
+                    ...draftConfig,
+                    media: {
+                      ...draftConfig.media,
+                      productAspect: e.target.value as ProductAspectOption,
+                    },
+                  })
+                }
+                className="w-full px-3 py-2.5 min-h-[42px] bg-[var(--sk-canvas)] border border-[var(--sk-border)] rounded-xl text-sm text-[var(--sk-text)]"
+              >
+                <option value="4/3">Horizontal clásico (4:3)</option>
+                <option value="1/1">Cuadrado (1:1)</option>
+                <option value="3/4">Vertical alto (3:4)</option>
+                <option value="16/9">Panorámico compacto (16:9)</option>
+              </select>
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-[var(--sk-text)] mb-1.5">
+                Columnas de catálogo en escritorio
+              </label>
+              <select
+                value={draftConfig.media.gridColumns}
+                onChange={(e) =>
+                  onChangeDraft({
+                    ...draftConfig,
+                    media: {
+                      ...draftConfig.media,
+                      gridColumns: Number(e.target.value) as GridColumnsOption,
+                    },
+                  })
+                }
+                className="w-full px-3 py-2.5 min-h-[42px] bg-[var(--sk-canvas)] border border-[var(--sk-border)] rounded-xl text-sm text-[var(--sk-text)]"
+              >
+                <option value={2}>2 columnas (fotos grandes)</option>
+                <option value={3}>3 columnas (equilibrado)</option>
+                <option value={4}>4 columnas (vista compacta)</option>
+              </select>
+            </div>
+
+            <div className="sm:col-span-2">
+              <label className="block text-xs font-medium text-[var(--sk-text)] mb-1.5">
+                Tamaño de fotografía en sección Comunidad / Redes
+              </label>
+              <select
+                value={draftConfig.media.socialImageHeight}
+                onChange={(e) =>
+                  onChangeDraft({
+                    ...draftConfig,
+                    media: {
+                      ...draftConfig.media,
+                      socialImageHeight: e.target.value as SocialHeightOption,
+                    },
+                  })
+                }
+                className="w-full px-3 py-2.5 min-h-[42px] bg-[var(--sk-canvas)] border border-[var(--sk-border)] rounded-xl text-sm text-[var(--sk-text)]"
+              >
+                <option value="compact">Compacta (220 px)</option>
+                <option value="medium">Mediana (320 px)</option>
+                <option value="tall">Alta (420 px)</option>
+              </select>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* PANEL 4: CATEGORIES */}
+      {activeTab === 'categories' && (
+        <div className="space-y-4">
+          <div className="flex gap-2">
+            <input
+              type="text"
+              maxLength={40}
+              value={newCategoryName}
+              onChange={(e) => setNewCategoryName(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  handleAddCategory();
+                }
+              }}
+              placeholder="Nueva categoría (ej: Materos, Mochilas...)"
+              className="flex-1 px-3.5 py-2 min-h-[42px] bg-[var(--sk-canvas)] border border-[var(--sk-border)] rounded-xl text-sm text-[var(--sk-text)] focus:outline-none focus:border-[var(--sk-primary)]"
+            />
+            <button
+              type="button"
+              onClick={handleAddCategory}
+              className="inline-flex items-center gap-1.5 px-4 py-2 min-h-[42px] bg-[var(--sk-primary)] hover:bg-[var(--sk-primary-hover)] text-white text-xs sm:text-sm font-medium rounded-xl cursor-pointer whitespace-nowrap shrink-0"
+            >
+              <Plus className="w-4 h-4" />
+              <span>Agregar</span>
+            </button>
+          </div>
+
+          <div className="space-y-2">
+            {draftConfig.categories.map((cat, idx) => (
+              <div
+                key={idx}
+                className="flex items-center gap-2 p-2 bg-[var(--sk-canvas)] border border-[var(--sk-border)] rounded-xl"
+              >
+                <input
+                  type="text"
+                  maxLength={40}
+                  value={cat}
+                  onChange={(e) => handleRenameCategory(idx, e.target.value)}
+                  className="flex-1 px-3 py-1.5 bg-[var(--sk-surface)] border border-[var(--sk-border)] rounded-lg text-sm text-[var(--sk-text)] focus:outline-none focus:border-[var(--sk-primary)]"
+                />
+                <button
+                  type="button"
+                  disabled={idx === 0}
+                  onClick={() => handleMoveCategory(idx, -1)}
+                  aria-label="Subir categoría"
+                  className="w-9 h-9 flex items-center justify-center rounded-lg border border-[var(--sk-border)] bg-[var(--sk-surface)] text-[var(--sk-muted)] disabled:opacity-40 cursor-pointer"
+                >
+                  <ArrowUp className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  disabled={idx === draftConfig.categories.length - 1}
+                  onClick={() => handleMoveCategory(idx, 1)}
+                  aria-label="Bajar categoría"
+                  className="w-9 h-9 flex items-center justify-center rounded-lg border border-[var(--sk-border)] bg-[var(--sk-surface)] text-[var(--sk-muted)] disabled:opacity-40 cursor-pointer"
+                >
+                  <ArrowDown className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  disabled={draftConfig.categories.length <= 1}
+                  onClick={() => handleDeleteCategory(idx)}
+                  aria-label="Eliminar categoría"
+                  className="w-9 h-9 flex items-center justify-center rounded-lg border border-[var(--sk-border)] bg-[var(--sk-surface)] text-[#9E2A4D] disabled:opacity-40 cursor-pointer"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            ))}
+          </div>
+          <p className="text-xs text-[var(--sk-muted)]">
+            Mínimo 1 categoría. Los cambios en categorías actualizan al instante los filtros de la tienda y el selector de productos.
+          </p>
+        </div>
+      )}
+
+      {/* Save & Reset Bar */}
+      <div className="pt-4 border-t border-[var(--sk-border)] flex flex-wrap items-center justify-between gap-3">
+        <button
+          type="button"
+          onClick={onResetDefaults}
+          className="inline-flex items-center gap-1.5 px-3.5 py-2 min-h-[40px] bg-[var(--sk-surface)] border border-[var(--sk-border)] text-xs font-medium text-[var(--sk-muted)] hover:text-[var(--sk-text)] rounded-xl cursor-pointer"
+        >
+          <RotateCcw className="w-3.5 h-3.5" />
+          <span>Restaurar valores iniciales</span>
+        </button>
+
+        <div className="flex items-center gap-3">
+          {saveFeedback && (
+            <span className="text-xs font-medium text-[var(--sk-mint)] inline-flex items-center gap-1">
+              <Check className="w-3.5 h-3.5" />
+              {saveFeedback}
+            </span>
+          )}
+          <button
+            type="button"
+            disabled={saving}
+            onClick={onSave}
+            className="inline-flex items-center gap-2 px-5 py-2.5 min-h-[42px] bg-[var(--sk-primary)] hover:bg-[var(--sk-primary-hover)] text-white text-xs sm:text-sm font-medium rounded-xl transition-colors cursor-pointer"
+          >
+            <Save className="w-4 h-4" />
+            <span>
+              {saving
+                ? 'Publicando...'
+                : isDirty
+                  ? 'Guardar y publicar'
+                  : 'Publicado al día'}
+            </span>
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+interface LiveSiteEditorProps {
+  draftConfig: SiteConfig;
+  onChangeDraft: (next: SiteConfig) => void;
+  activeTab: EditorSectionTab;
+  onTabChange: (tab: EditorSectionTab) => void;
+  isDrawerOpen: boolean;
+  onToggleDrawer: () => void;
+  onSave: () => Promise<void>;
+  onFinishToReadyMode: () => Promise<void>;
+  onDiscardDraft: () => void;
+  onResetDefaults: () => void;
+  saving: boolean;
+  isDirty: boolean;
+  saveFeedback: string;
+}
+
+export function LiveSiteEditor({
+  draftConfig,
+  onChangeDraft,
+  activeTab,
+  onTabChange,
+  isDrawerOpen,
+  onToggleDrawer,
+  onSave,
+  onFinishToReadyMode,
+  onDiscardDraft,
+  onResetDefaults,
+  saving,
+  isDirty,
+  saveFeedback,
+}: LiveSiteEditorProps) {
+  return (
+    <div className="fixed bottom-16 md:bottom-4 right-3 left-3 md:left-auto md:w-[540px] z-40">
+      {/* Collapsible Full Editor Panel */}
+      {isDrawerOpen && (
+        <div className="mb-2.5 bg-[var(--sk-surface)] border border-[var(--sk-border)] rounded-2xl shadow-xl overflow-hidden flex flex-col max-h-[72vh]">
+          <div className="px-4 py-3 border-b border-[var(--sk-border)] bg-[var(--sk-canvas)] flex items-center justify-between gap-2">
+            <div>
+              <p className="text-xs font-semibold uppercase tracking-wider text-[var(--sk-primary)]">
+                Editor visual en vivo
+              </p>
+              <p className="text-xs text-[var(--sk-muted)]">
+                Cada cambio se refleja al instante sobre la tienda
+              </p>
+            </div>
+            <div className="flex items-center gap-1.5">
+              {isDirty && (
+                <button
+                  type="button"
+                  onClick={onDiscardDraft}
+                  className="px-2.5 py-1.5 text-xs font-medium text-[#9E2A4D] hover:bg-[#FDF1F4] rounded-lg cursor-pointer"
+                >
+                  Descartar
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={onToggleDrawer}
+                aria-label="Minimizar panel de edición"
+                className="w-8 h-8 flex items-center justify-center rounded-lg text-[var(--sk-muted)] hover:bg-[var(--sk-surface)] cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+          </div>
+
+          <div className="p-4 overflow-y-auto">
+            <SiteConfigEditorContent
+              draftConfig={draftConfig}
+              onChangeDraft={onChangeDraft}
+              activeTab={activeTab}
+              onTabChange={onTabChange}
+              onSave={onSave}
+              onResetDefaults={onResetDefaults}
+              saving={saving}
+              isDirty={isDirty}
+              saveFeedback={saveFeedback}
+            />
+          </div>
+        </div>
+      )}
+
+      {/* Rapid Floating Dock: Edit Mode <-> Ready Mode */}
+      <div className="bg-[var(--sk-surface)]/95 backdrop-blur-md border-2 border-[var(--sk-primary)] rounded-2xl px-3.5 py-2.5 shadow-lg flex flex-wrap items-center justify-between gap-2">
+        <button
+          type="button"
+          onClick={onToggleDrawer}
+          className="inline-flex items-center gap-2 text-xs font-semibold text-[var(--sk-text)] cursor-pointer"
+        >
+          <span className="w-2.5 h-2.5 rounded-full bg-[var(--sk-primary)] animate-pulse" />
+          <span>Modo Edición</span>
+          {isDrawerOpen ? (
+            <ChevronDown className="w-4 h-4 text-[var(--sk-muted)]" />
+          ) : (
+            <ChevronUp className="w-4 h-4 text-[var(--sk-muted)]" />
+          )}
+        </button>
+
+        <div className="flex items-center gap-2">
+          {isDirty && (
+            <button
+              type="button"
+              disabled={saving}
+              onClick={onSave}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 min-h-[36px] bg-[var(--sk-canvas)] border border-[var(--sk-border)] text-xs font-medium text-[var(--sk-text)] rounded-xl cursor-pointer"
+            >
+              <Save className="w-3.5 h-3.5 text-[var(--sk-primary)]" />
+              <span>{saving ? 'Guardando...' : 'Guardar'}</span>
+            </button>
+          )}
+          <button
+            type="button"
+            disabled={saving}
+            onClick={onFinishToReadyMode}
+            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 min-h-[36px] bg-[var(--sk-mint)] hover:opacity-90 text-white text-xs font-semibold rounded-xl transition-opacity cursor-pointer"
+          >
+            <Eye className="w-3.5 h-3.5" />
+            <span>
+              {saving
+                ? 'Publicando...'
+                : isDirty
+                  ? 'Guardar y Modo Listo'
+                  : 'Pasar a Modo Listo'}
+            </span>
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}

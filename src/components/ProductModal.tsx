@@ -288,7 +288,7 @@ export function ProductModal({
               <button
                 type="submit"
                 disabled={outOfStock}
-                className="flex-1 px-6 py-3 min-h-[46px] bg-[#7852B2] hover:bg-[#603D96] disabled:bg-[#D7C5EA] text-white text-sm font-medium rounded-xl transition-colors tabular-nums cursor-pointer"
+                className="flex-1 px-6 py-3 min-h-[46px] bg-[var(--sk-primary)] hover:bg-[var(--sk-primary-hover)] disabled:bg-[#D7C5EA] text-white text-sm font-medium rounded-xl transition-colors tabular-nums cursor-pointer"
               >
                 {outOfStock
                   ? 'Sin stock disponible'
