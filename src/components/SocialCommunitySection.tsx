@@ -37,15 +37,15 @@ export function SocialCommunitySection() {
   return (
     <section
       id="comunidad"
-      className="py-12 md:py-16 border-t border-[#E4DBEE] bg-white"
+      className="py-12 md:py-16 border-t border-[#E7DCF5] bg-white"
     >
       <div className="max-w-6xl mx-auto px-4 sm:px-6">
         <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 mb-8">
           <div>
-            <p className="text-xs font-medium tracking-wider uppercase text-[#6D4C94] mb-1.5">
+            <p className="text-xs font-medium tracking-wider uppercase text-[#7852B2] mb-1.5">
               Comunidad &amp; Redes Sociales
             </p>
-            <h2 className="font-display text-3xl sm:text-4xl font-semibold text-[#241A31] [text-wrap:balance]">
+            <h2 className="font-display text-3xl sm:text-4xl font-semibold text-[#1E1B24] [text-wrap:balance]">
               Seguí el taller día a día en {SOCIAL_LINKS.instagramHandle}
             </h2>
           </div>
@@ -55,7 +55,7 @@ export function SocialCommunitySection() {
               href={SOCIAL_LINKS.instagramUrl}
               target="_blank"
               rel="noopener noreferrer"
-              className="inline-flex items-center gap-2 px-4 py-2.5 min-h-[42px] bg-[#6D4C94] hover:bg-[#573A7A] text-white text-xs sm:text-sm font-medium rounded-xl transition-colors whitespace-nowrap shrink-0"
+              className="inline-flex items-center gap-2 px-4 py-2.5 min-h-[42px] bg-[#7852B2] hover:bg-[#603D96] text-white text-xs sm:text-sm font-medium rounded-xl transition-colors whitespace-nowrap shrink-0"
             >
               <Instagram className="w-4 h-4" />
               <span>Instagram</span>
@@ -65,18 +65,18 @@ export function SocialCommunitySection() {
               href={SOCIAL_LINKS.facebookUrl}
               target="_blank"
               rel="noopener noreferrer"
-              className="inline-flex items-center gap-2 px-4 py-2.5 min-h-[42px] bg-[#FAF8FC] hover:bg-[#F4EFF9] text-[#241A31] border border-[#E4DBEE] text-xs sm:text-sm font-medium rounded-xl transition-colors whitespace-nowrap shrink-0"
+              className="inline-flex items-center gap-2 px-4 py-2.5 min-h-[42px] bg-[#FCFAFE] hover:bg-[#F4EFFB] text-[#1E1B24] border border-[#E7DCF5] text-xs sm:text-sm font-medium rounded-xl transition-colors whitespace-nowrap shrink-0"
             >
-              <Facebook className="w-4 h-4 text-[#6D4C94]" />
+              <Facebook className="w-4 h-4 text-[#7852B2]" />
               <span>{SOCIAL_LINKS.facebookName}</span>
             </a>
             <a
               href={whatsappInquiryUrl}
               target="_blank"
               rel="noopener noreferrer"
-              className="inline-flex items-center gap-2 px-4 py-2.5 min-h-[42px] bg-[#FAF8FC] hover:bg-[#F4EFF9] text-[#241A31] border border-[#E4DBEE] text-xs sm:text-sm font-medium rounded-xl transition-colors whitespace-nowrap shrink-0"
+              className="inline-flex items-center gap-2 px-4 py-2.5 min-h-[42px] bg-[#FCFAFE] hover:bg-[#F4EFFB] text-[#1E1B24] border border-[#E7DCF5] text-xs sm:text-sm font-medium rounded-xl transition-colors whitespace-nowrap shrink-0"
             >
-              <MessageCircle className="w-4 h-4 text-[#6D4C94]" />
+              <MessageCircle className="w-4 h-4 text-[#7852B2]" />
               <span>WhatsApp</span>
             </a>
           </div>
@@ -84,7 +84,7 @@ export function SocialCommunitySection() {
 
         {/* Interactive Story Highlights + Brand Spotlight */}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
-          <div className="lg:col-span-7 bg-[#FAF8FC] border border-[#E4DBEE] rounded-2xl p-5 sm:p-6 flex flex-col justify-between">
+          <div className="lg:col-span-7 bg-[#FCFAFE] border border-[#E7DCF5] rounded-2xl p-5 sm:p-6 flex flex-col justify-between">
             <div>
               {/* Interactive Highlight Selector Tabs */}
               <div className="flex items-center gap-2 overflow-x-auto pb-2 mb-5">
@@ -97,8 +97,8 @@ export function SocialCommunitySection() {
                       onClick={() => setActiveHighlightId(highlight.id)}
                       className={`px-3.5 py-2 min-h-[40px] text-xs sm:text-sm font-medium rounded-xl transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                         isActive
-                          ? 'bg-[#6D4C94] text-white'
-                          : 'bg-white text-[#625474] border border-[#E4DBEE] hover:text-[#241A31]'
+                          ? 'bg-[#7852B2] text-white'
+                          : 'bg-white text-[#5A506B] border border-[#E7DCF5] hover:text-[#1E1B24]'
                       }`}
                     >
                       {highlight.label}
@@ -107,10 +107,10 @@ export function SocialCommunitySection() {
                 })}
               </div>
 
-              <h3 className="font-display text-2xl sm:text-3xl font-semibold text-[#241A31] mb-2">
+              <h3 className="font-display text-2xl sm:text-3xl font-semibold text-[#1E1B24] mb-2">
                 {activeHighlight.title}
               </h3>
-              <p className="text-sm text-[#625474] leading-relaxed mb-5">
+              <p className="text-sm text-[#5A506B] leading-relaxed mb-5">
                 {activeHighlight.summary}
               </p>
 
@@ -118,7 +118,7 @@ export function SocialCommunitySection() {
                 {activeHighlight.details.map((item, idx) => (
                   <li
                     key={idx}
-                    className="text-sm text-[#241A31] pl-4 border-l border-[#D7C5EA] leading-relaxed"
+                    className="text-sm text-[#1E1B24] pl-4 border-l border-[#D7C5EA] leading-relaxed"
                   >
                     {item}
                   </li>
@@ -126,10 +126,10 @@ export function SocialCommunitySection() {
               </ul>
             </div>
 
-            <div className="pt-4 border-t border-[#E4DBEE] flex flex-wrap items-center justify-between gap-3">
-              <p className="text-xs text-[#625474]">
+            <div className="pt-4 border-t border-[#E7DCF5] flex flex-wrap items-center justify-between gap-3">
+              <p className="text-xs text-[#5A506B]">
                 Compartí la tienda en tus redes y etiquetá a{' '}
-                <span className="font-medium text-[#241A31]">
+                <span className="font-medium text-[#1E1B24]">
                   {SOCIAL_LINKS.instagramHandle}
                 </span>
               </p>
@@ -137,16 +137,16 @@ export function SocialCommunitySection() {
               <button
                 type="button"
                 onClick={handleCopyStoreLink}
-                className="inline-flex items-center gap-2 px-3.5 py-2 min-h-[40px] bg-white hover:bg-[#F4EFF9] border border-[#E4DBEE] rounded-xl text-xs font-medium text-[#241A31] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                className="inline-flex items-center gap-2 px-3.5 py-2 min-h-[40px] bg-white hover:bg-[#F4EFFB] border border-[#E7DCF5] rounded-xl text-xs font-medium text-[#1E1B24] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
               >
                 {copiedUrl ? (
                   <>
-                    <Check className="w-3.5 h-3.5 text-[#2E6F4E]" />
+                    <Check className="w-3.5 h-3.5 text-[#2E7D6B]" />
                     <span>Enlace copiado</span>
                   </>
                 ) : (
                   <>
-                    <Share2 className="w-3.5 h-3.5 text-[#6D4C94]" />
+                    <Share2 className="w-3.5 h-3.5 text-[#7852B2]" />
                     <span>Copiar enlace de tienda</span>
                   </>
                 )}
@@ -155,7 +155,7 @@ export function SocialCommunitySection() {
           </div>
 
           <div className="lg:col-span-5">
-            <div className="h-64 sm:h-80 lg:h-full min-h-[260px] rounded-2xl overflow-hidden border border-[#E4DBEE] bg-[#F4EFF9]">
+            <div className="h-64 sm:h-80 lg:h-full min-h-[260px] rounded-2xl overflow-hidden border border-[#E7DCF5] bg-[#F4EFFB]">
               <SafeImage
                 src={activeHighlight.imageUrl}
                 alt={activeHighlight.title}

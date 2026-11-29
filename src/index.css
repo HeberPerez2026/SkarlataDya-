@@ -1,21 +1,23 @@
 @import "tailwindcss";
 
 @theme {
-  --font-display: "Cormorant Garamond", Georgia, serif;
+  --font-display: "Caveat", cursive;
   --font-sans: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
 
-  --color-canvas: #FAF8FC;
+  --color-canvas: #FCFAFE;
   --color-surface: #FFFFFF;
-  --color-lilac-50: #F4EFF9;
-  --color-lilac-100: #EAE1F4;
-  --color-lilac-200: #D7C5EA;
-  --color-plum-600: #6D4C94;
-  --color-plum-700: #573A7A;
-  --color-plum-900: #241A31;
-  --color-plum-muted: #625474;
-  --color-rose-100: #F7E8F0;
-  --color-rose-500: #B96B96;
+  --color-lilac-50: #F4EFFB;
+  --color-lilac-100: #EAE0F7;
+  --color-lilac-200: #D7C4F0;
+  --color-violet-600: #7852B2;
+  --color-violet-700: #603D96;
+  --color-ink-900: #1E1B24;
+  --color-ink-muted: #5A506B;
+  --color-rose-50: #FDF2F7;
+  --color-rose-500: #D9689A;
+  --color-mint-50: #E8F6F3;
+  --color-mint-600: #2E7D6B;
 }
 
 @layer base {
@@ -24,7 +26,7 @@
     scroll-behavior: smooth;
   }
 
-  h1, h2, .font-display {
+  .font-display {
     font-family: var(--font-display);
   }
 

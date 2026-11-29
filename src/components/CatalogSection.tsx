@@ -69,19 +69,19 @@ export function CatalogSection({
   };
 
   return (
-    <section id="catalogo" className="py-12 md:py-16 border-t border-[#E4DBEE]">
+    <section id="catalogo" className="py-12 md:py-16 border-t border-[#E7DCF5]">
       <div className="max-w-6xl mx-auto px-4 sm:px-6">
         <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 mb-8">
           <div>
-            <p className="text-xs font-medium tracking-wider uppercase text-[#6D4C94] mb-1.5">
+            <p className="text-xs font-medium tracking-wider uppercase text-[#7852B2] mb-1.5">
               Catálogo interactivo
             </p>
-            <h2 className="font-display text-3xl sm:text-4xl font-semibold text-[#241A31] [text-wrap:balance]">
+            <h2 className="font-display text-3xl sm:text-4xl font-semibold text-[#1E1B24] [text-wrap:balance]">
               Colección hecha a mano
             </h2>
           </div>
 
-          <p className="text-sm text-[#625474] tabular-nums">
+          <p className="text-sm text-[#5A506B] tabular-nums">
             {visibleProducts.length}{' '}
             {visibleProducts.length === 1 ? 'pieza disponible' : 'piezas disponibles'}
           </p>
@@ -100,8 +100,8 @@ export function CatalogSection({
                   onClick={() => setSelectedCategory(category)}
                   className={`px-3.5 py-2 min-h-[40px] text-xs sm:text-sm font-medium rounded-xl transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                     active
-                      ? 'bg-[#6D4C94] text-white'
-                      : 'bg-white text-[#625474] border border-[#E4DBEE] hover:text-[#241A31] hover:bg-[#F4EFF9]'
+                      ? 'bg-[#7852B2] text-white'
+                      : 'bg-white text-[#5A506B] border border-[#E7DCF5] hover:text-[#1E1B24] hover:bg-[#F4EFFB]'
                   }`}
                 >
                   {category}
@@ -113,24 +113,24 @@ export function CatalogSection({
           {/* Search + Sort */}
           <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3">
             <div className="relative flex-1 sm:w-60">
-              <Search className="w-4 h-4 text-[#625474] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <Search className="w-4 h-4 text-[#5A506B] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
               <input
                 type="search"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 placeholder="Buscar bolsos, estuches..."
                 aria-label="Buscar productos"
-                className="w-full pl-10 pr-3.5 py-2 min-h-[42px] bg-white border border-[#E4DBEE] rounded-xl text-sm text-[#241A31] placeholder:text-[#8B7D9B] focus:outline-none focus:border-[#6D4C94]"
+                className="w-full pl-10 pr-3.5 py-2 min-h-[42px] bg-white border border-[#E7DCF5] rounded-xl text-sm text-[#1E1B24] placeholder:text-[#8B7D9B] focus:outline-none focus:border-[#7852B2]"
               />
             </div>
 
             <div className="relative flex items-center">
-              <SlidersHorizontal className="w-4 h-4 text-[#625474] absolute left-3.5 pointer-events-none" />
+              <SlidersHorizontal className="w-4 h-4 text-[#5A506B] absolute left-3.5 pointer-events-none" />
               <select
                 value={sortOrder}
                 onChange={(e) => setSortOrder(e.target.value as SortOrder)}
                 aria-label="Ordenar productos"
-                className="w-full sm:w-auto pl-9 pr-8 py-2 min-h-[42px] bg-white border border-[#E4DBEE] rounded-xl text-sm text-[#241A31] focus:outline-none focus:border-[#6D4C94] cursor-pointer"
+                className="w-full sm:w-auto pl-9 pr-8 py-2 min-h-[42px] bg-white border border-[#E7DCF5] rounded-xl text-sm text-[#1E1B24] focus:outline-none focus:border-[#7852B2] cursor-pointer"
               >
                 <option value="featured">Destacados</option>
                 <option value="price-asc">Menor precio</option>
@@ -146,9 +146,9 @@ export function CatalogSection({
             {[1, 2, 3].map((n) => (
               <div
                 key={n}
-                className="bg-white border border-[#E4DBEE] rounded-2xl overflow-hidden animate-pulse"
+                className="bg-white border border-[#E7DCF5] rounded-2xl overflow-hidden animate-pulse"
               >
-                <div className="aspect-[4/3] bg-[#F4EFF9]" />
+                <div className="aspect-[4/3] bg-[#F4EFFB]" />
                 <div className="p-5 space-y-3">
                   <div className="h-3 w-24 bg-[#EAE1F4] rounded" />
                   <div className="h-5 w-3/4 bg-[#EAE1F4] rounded" />
@@ -158,11 +158,11 @@ export function CatalogSection({
             ))}
           </div>
         ) : visibleProducts.length === 0 ? (
-          <div className="bg-white border border-[#E4DBEE] rounded-2xl p-10 text-center">
-            <p className="font-display text-2xl font-semibold text-[#241A31] mb-2">
+          <div className="bg-white border border-[#E7DCF5] rounded-2xl p-10 text-center">
+            <p className="font-display text-2xl font-semibold text-[#1E1B24] mb-2">
               Sin coincidencias en esta categoría
             </p>
-            <p className="text-sm text-[#625474] mb-5">
+            <p className="text-sm text-[#5A506B] mb-5">
               Probá limpiando los filtros o escribí otro término de búsqueda.
             </p>
             <button
@@ -171,7 +171,7 @@ export function CatalogSection({
                 setSelectedCategory('Todos');
                 setSearchQuery('');
               }}
-              className="px-5 py-2.5 min-h-[44px] bg-[#6D4C94] text-white text-sm font-medium rounded-xl hover:bg-[#573A7A] transition-colors cursor-pointer"
+              className="px-5 py-2.5 min-h-[44px] bg-[#7852B2] text-white text-sm font-medium rounded-xl hover:bg-[#603D96] transition-colors cursor-pointer"
             >
               Ver todo el catálogo
             </button>
@@ -187,10 +187,10 @@ export function CatalogSection({
                 <article
                   key={product.id}
                   onClick={() => onSelectProduct(product)}
-                  className="group bg-white border border-[#E4DBEE] rounded-2xl overflow-hidden flex flex-col cursor-pointer transition-transform duration-200 hover:-translate-y-0.5 hover:border-[#C9B4E2]"
+                  className="group bg-white border border-[#E7DCF5] rounded-2xl overflow-hidden flex flex-col cursor-pointer transition-transform duration-200 hover:-translate-y-0.5 hover:border-[#C9B4E2]"
                 >
                   {/* Image Container (65%-75% visual weight) */}
-                  <div className="aspect-[4/3] bg-[#F4EFF9] overflow-hidden relative">
+                  <div className="aspect-[4/3] bg-[#F4EFFB] overflow-hidden relative">
                     <SafeImage
                       src={product.imageUrl}
                       alt={product.name}
@@ -202,7 +202,7 @@ export function CatalogSection({
                   {/* Card Body — Clean Unboxed Metadata */}
                   <div className="p-5 flex-1 flex flex-col justify-between">
                     <div>
-                      <div className="flex items-center justify-between gap-2 text-xs text-[#625474] mb-1.5">
+                      <div className="flex items-center justify-between gap-2 text-xs text-[#5A506B] mb-1.5">
                         <span className="uppercase tracking-wider">
                           {product.category}
                           {product.customizable ? ' · Personalizable' : ''}
@@ -213,7 +213,7 @@ export function CatalogSection({
                               ? 'text-[#9E2A4D]'
                               : lowStock
                                 ? 'text-[#9A5B13]'
-                                : 'text-[#625474]'
+                                : 'text-[#5A506B]'
                           }`}
                         >
                           {outOfStock
@@ -224,11 +224,11 @@ export function CatalogSection({
                         </span>
                       </div>
 
-                      <h3 className="text-base font-semibold text-[#241A31] leading-snug mb-2">
+                      <h3 className="text-base font-semibold text-[#1E1B24] leading-snug mb-2">
                         {product.name}
                       </h3>
 
-                      <p className="text-xs text-[#625474] line-clamp-2 leading-relaxed mb-4">
+                      <p className="text-xs text-[#5A506B] line-clamp-2 leading-relaxed mb-4">
                         {product.description}
                       </p>
                     </div>
@@ -249,7 +249,7 @@ export function CatalogSection({
                             />
                           ))}
                         </div>
-                        <span className="text-xs text-[#625474] truncate">
+                        <span className="text-xs text-[#5A506B] truncate">
                           {product.colors[0]}
                           {product.colors.length > 1
                             ? ` +${product.colors.length - 1}`
@@ -259,7 +259,7 @@ export function CatalogSection({
 
                       {/* Price Baseline & Actions */}
                       <div className="pt-3 border-t border-[#F0EAF7] flex items-center justify-between gap-3">
-                        <span className="text-base font-semibold text-[#241A31] font-mono tabular-nums">
+                        <span className="text-base font-semibold text-[#1E1B24] font-mono tabular-nums">
                           {formatCurrency(product.price)}
                         </span>
 
@@ -270,7 +270,7 @@ export function CatalogSection({
                               e.stopPropagation();
                               onSelectProduct(product);
                             }}
-                            className="px-3 py-2 min-h-[40px] text-xs font-medium text-[#6D4C94] hover:bg-[#F4EFF9] rounded-xl transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                            className="px-3 py-2 min-h-[40px] text-xs font-medium text-[#7852B2] hover:bg-[#F4EFFB] rounded-xl transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                           >
                             Personalizar
                           </button>
@@ -283,8 +283,8 @@ export function CatalogSection({
                               outOfStock
                                 ? 'bg-[#EFEAF5] text-[#8B7D9B] cursor-not-allowed'
                                 : isJustAdded
-                                  ? 'bg-[#2E6F4E] text-white cursor-pointer'
-                                  : 'bg-[#6D4C94] hover:bg-[#573A7A] text-white cursor-pointer'
+                                  ? 'bg-[#2E7D6B] text-white cursor-pointer'
+                                  : 'bg-[#7852B2] hover:bg-[#603D96] text-white cursor-pointer'
                             }`}
                           >
                             {isJustAdded ? (

@@ -197,7 +197,7 @@ function StorefrontApp() {
   const totalCartCount = cart.reduce((sum, item) => sum + item.quantity, 0);
 
   return (
-    <div className="min-h-screen flex flex-col bg-[#FAF8FC] text-[#241A31] pb-16 md:pb-0">
+    <div className="min-h-screen flex flex-col bg-[#FCFAFE] text-[#1E1B24] pb-16 md:pb-0">
       <Navbar
         activeView={activeView}
         onNavigate={handleNavigate}
@@ -249,23 +249,23 @@ function StorefrontApp() {
       </main>
 
       {/* Clean Editorial Footer */}
-      <footer className="border-t border-[#E4DBEE] bg-white py-8">
+      <footer className="border-t border-[#E7DCF5] bg-white py-8">
         <div className="max-w-6xl mx-auto px-4 sm:px-6 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
           <div>
-            <p className="font-display text-xl font-semibold text-[#241A31]">
+            <p className="font-display text-2xl font-bold text-[#1E1B24]">
               Skarlata DyA
             </p>
-            <p className="text-xs text-[#625474] mt-0.5">
-              Organización creativa · Costura útil hecha a mano
+            <p className="text-xs text-[#5A506B] mt-0.5">
+              Diseño artesanal · www.skarlatadya.com.ar
             </p>
           </div>
 
-          <div className="flex flex-wrap items-center gap-4 text-xs font-medium text-[#625474]">
+          <div className="flex flex-wrap items-center gap-4 text-xs font-medium text-[#5A506B]">
             <a
               href={SOCIAL_LINKS.instagramUrl}
               target="_blank"
               rel="noopener noreferrer"
-              className="inline-flex items-center gap-1.5 hover:text-[#6D4C94] transition-colors"
+              className="inline-flex items-center gap-1.5 hover:text-[#7852B2] transition-colors"
             >
               <Instagram className="w-4 h-4" />
               <span>@skarlatadya</span>
@@ -274,7 +274,7 @@ function StorefrontApp() {
               href={SOCIAL_LINKS.facebookUrl}
               target="_blank"
               rel="noopener noreferrer"
-              className="inline-flex items-center gap-1.5 hover:text-[#6D4C94] transition-colors"
+              className="inline-flex items-center gap-1.5 hover:text-[#7852B2] transition-colors"
             >
               <Facebook className="w-4 h-4" />
               <span>Skarlata Dya</span>
@@ -285,7 +285,7 @@ function StorefrontApp() {
               )}`}
               target="_blank"
               rel="noopener noreferrer"
-              className="inline-flex items-center gap-1.5 hover:text-[#6D4C94] transition-colors"
+              className="inline-flex items-center gap-1.5 hover:text-[#7852B2] transition-colors"
             >
               <MessageCircle className="w-4 h-4" />
               <span>WhatsApp</span>

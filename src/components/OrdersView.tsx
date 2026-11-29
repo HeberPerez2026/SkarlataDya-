@@ -29,9 +29,9 @@ interface OrdersViewProps {
 
 const STATUS_LABELS: Record<OrderStatus, { text: string; tone: string }> = {
   pendiente: { text: 'Pendiente de confección', tone: 'text-[#9A5B13]' },
-  en_confeccion: { text: 'En taller (confeccionando)', tone: 'text-[#6D4C94]' },
+  en_confeccion: { text: 'En taller (confeccionando)', tone: 'text-[#7852B2]' },
   enviado: { text: 'Despachado en camino', tone: 'text-[#1E6091]' },
-  entregado: { text: 'Entregado', tone: 'text-[#2E6F4E]' },
+  entregado: { text: 'Entregado', tone: 'text-[#2E7D6B]' },
   cancelado: { text: 'Cancelado', tone: 'text-[#9E2A4D]' },
 };
 
@@ -94,9 +94,9 @@ export function OrdersView({
   if (!authReady || loading) {
     return (
       <section className="max-w-4xl mx-auto px-4 sm:px-6 py-12">
-        <div className="bg-white border border-[#E4DBEE] rounded-2xl p-8 animate-pulse space-y-4">
+        <div className="bg-white border border-[#E7DCF5] rounded-2xl p-8 animate-pulse space-y-4">
           <div className="h-6 w-48 bg-[#EAE1F4] rounded" />
-          <div className="h-20 w-full bg-[#F4EFF9] rounded-xl" />
+          <div className="h-20 w-full bg-[#F4EFFB] rounded-xl" />
         </div>
       </section>
     );
@@ -105,20 +105,20 @@ export function OrdersView({
   if (!user) {
     return (
       <section className="max-w-xl mx-auto px-4 sm:px-6 py-14">
-        <div className="bg-white border border-[#E4DBEE] rounded-2xl p-8 text-center">
-          <div className="w-12 h-12 rounded-2xl bg-[#F4EFF9] text-[#6D4C94] flex items-center justify-center mx-auto mb-4">
+        <div className="bg-white border border-[#E7DCF5] rounded-2xl p-8 text-center">
+          <div className="w-12 h-12 rounded-2xl bg-[#F4EFFB] text-[#7852B2] flex items-center justify-center mx-auto mb-4">
             <Package className="w-6 h-6" />
           </div>
-          <h1 className="font-display text-3xl font-semibold text-[#241A31] mb-2">
+          <h1 className="font-display text-3xl font-semibold text-[#1E1B24] mb-2">
             Seguí tus pedidos en tiempo real
           </h1>
-          <p className="text-sm text-[#625474] leading-relaxed mb-6">
+          <p className="text-sm text-[#5A506B] leading-relaxed mb-6">
             Iniciá sesión con tu cuenta de Google para consultar el avance de confección, tus diseños personalizados y comprobantes de pago.
           </p>
           <button
             type="button"
             onClick={() => signInWithGoogle()}
-            className="inline-flex items-center justify-center gap-2 px-6 py-3 min-h-[46px] bg-[#6D4C94] hover:bg-[#573A7A] text-white text-sm font-medium rounded-xl transition-colors cursor-pointer"
+            className="inline-flex items-center justify-center gap-2 px-6 py-3 min-h-[46px] bg-[#7852B2] hover:bg-[#603D96] text-white text-sm font-medium rounded-xl transition-colors cursor-pointer"
           >
             <LogIn className="w-4 h-4" />
             <span>Ingresar con Google</span>
@@ -132,17 +132,17 @@ export function OrdersView({
     <section className="max-w-4xl mx-auto px-4 sm:px-6 py-10 md:py-14">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-8">
         <div>
-          <p className="text-xs font-medium uppercase tracking-wider text-[#6D4C94] mb-1">
+          <p className="text-xs font-medium uppercase tracking-wider text-[#7852B2] mb-1">
             Cuenta de cliente · {user.email}
           </p>
-          <h1 className="font-display text-3xl sm:text-4xl font-semibold text-[#241A31]">
+          <h1 className="font-display text-3xl sm:text-4xl font-semibold text-[#1E1B24]">
             Mis Pedidos
           </h1>
         </div>
         <button
           type="button"
           onClick={() => signOutUser()}
-          className="inline-flex items-center gap-2 px-4 py-2 min-h-[42px] bg-white border border-[#E4DBEE] hover:bg-[#F4EFF9] text-xs font-medium text-[#625474] rounded-xl transition-colors self-start sm:self-auto cursor-pointer"
+          className="inline-flex items-center gap-2 px-4 py-2 min-h-[42px] bg-white border border-[#E7DCF5] hover:bg-[#F4EFFB] text-xs font-medium text-[#5A506B] rounded-xl transition-colors self-start sm:self-auto cursor-pointer"
         >
           <LogOut className="w-4 h-4" />
           <span>Cerrar sesión</span>
@@ -150,17 +150,17 @@ export function OrdersView({
       </div>
 
       {orders.length === 0 ? (
-        <div className="bg-white border border-[#E4DBEE] rounded-2xl p-10 text-center">
-          <h2 className="font-display text-2xl font-semibold text-[#241A31] mb-2">
+        <div className="bg-white border border-[#E7DCF5] rounded-2xl p-10 text-center">
+          <h2 className="font-display text-2xl font-semibold text-[#1E1B24] mb-2">
             Todavía no realizaste pedidos
           </h2>
-          <p className="text-sm text-[#625474] mb-6">
+          <p className="text-sm text-[#5A506B] mb-6">
             Cuando confirmes tu primera compra, vas a ver aquí cada etapa desde el taller hasta tu domicilio.
           </p>
           <button
             type="button"
             onClick={onGoToCatalog}
-            className="px-5 py-2.5 min-h-[44px] bg-[#6D4C94] hover:bg-[#573A7A] text-white text-sm font-medium rounded-xl transition-colors cursor-pointer"
+            className="px-5 py-2.5 min-h-[44px] bg-[#7852B2] hover:bg-[#603D96] text-white text-sm font-medium rounded-xl transition-colors cursor-pointer"
           >
             Explorar catálogo
           </button>
@@ -172,14 +172,14 @@ export function OrdersView({
             return (
               <article
                 key={order.id}
-                className="bg-white border border-[#E4DBEE] rounded-2xl p-5 sm:p-6 space-y-4"
+                className="bg-white border border-[#E7DCF5] rounded-2xl p-5 sm:p-6 space-y-4"
               >
                 <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-[#F0EAF7]">
                   <div>
-                    <p className="font-mono text-sm font-semibold text-[#241A31]">
+                    <p className="font-mono text-sm font-semibold text-[#1E1B24]">
                       Pedido #{order.orderNumber}
                     </p>
-                    <p className="text-xs text-[#625474] mt-0.5">
+                    <p className="text-xs text-[#5A506B] mt-0.5">
                       Envío a {order.shippingAddress}, {order.shippingCity}
                     </p>
                   </div>
@@ -188,7 +188,7 @@ export function OrdersView({
                     <p className={`text-xs font-semibold ${statusMeta.tone}`}>
                       {statusMeta.text}
                     </p>
-                    <p className="text-base font-mono tabular-nums font-semibold text-[#241A31] mt-0.5">
+                    <p className="text-base font-mono tabular-nums font-semibold text-[#1E1B24] mt-0.5">
                       {formatCurrency(order.total)}
                     </p>
                   </div>
@@ -201,22 +201,22 @@ export function OrdersView({
                       className="flex items-center justify-between gap-3 text-sm"
                     >
                       <div className="min-w-0">
-                        <p className="font-medium text-[#241A31] truncate">
+                        <p className="font-medium text-[#1E1B24] truncate">
                           {item.quantity}x {item.productName}
                         </p>
-                        <p className="text-xs text-[#625474]">
+                        <p className="text-xs text-[#5A506B]">
                           {item.selectedColor}
                           {item.customText ? ` · Bordado: "${item.customText}"` : ''}
                         </p>
                       </div>
-                      <span className="font-mono tabular-nums text-xs text-[#625474] shrink-0">
+                      <span className="font-mono tabular-nums text-xs text-[#5A506B] shrink-0">
                         {formatCurrency(item.unitPrice * item.quantity)}
                       </span>
                     </div>
                   ))}
                 </div>
 
-                <div className="pt-3 border-t border-[#F0EAF7] flex flex-wrap items-center justify-between gap-3 text-xs text-[#625474]">
+                <div className="pt-3 border-t border-[#F0EAF7] flex flex-wrap items-center justify-between gap-3 text-xs text-[#5A506B]">
                   <span>
                     Pago:{' '}
                     {order.paymentMethod === 'card'

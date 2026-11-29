@@ -1,5 +1,6 @@
 import { Product } from '../types';
 
+export const TOP_BANNER_IMAGE_URL = '/assets/aistudio/IMG-20261127-WA0108_2804d776.jpg';
 export const HERO_IMAGE_URL = '/src/assets/images/hero_workshop_lavender_1795649478549.jpg';
 
 export const PRESET_PRODUCT_IMAGES = [
@@ -30,12 +31,13 @@ export const PRESET_PRODUCT_IMAGES = [
 ];
 
 export const FABRIC_COLOR_HEX: Record<string, string> = {
-  'Lavanda Pastel': '#C9B4E2',
-  'Ciruela Ahumado': '#7B5C8E',
-  'Rosa Polvo': '#E4B2C8',
-  'Lino Crema': '#EFE8DC',
-  'Lila Floral': '#9C7AB5',
-  'Malva Suave': '#B998CE',
+  'Lavanda Pastel': '#B594DE',
+  'Ciruela Ahumado': '#7852B2',
+  'Rosa Polvo': '#F08BB6',
+  'Menta Suave': '#9AD7CA',
+  'Lino Crema': '#F3ECE4',
+  'Lila Floral': '#9E78CA',
+  'Malva Suave': '#C4A7E7',
 };
 
 export const STARTER_PRODUCTS: Omit<Product, 'createdAt' | 'updatedAt'>[] = [

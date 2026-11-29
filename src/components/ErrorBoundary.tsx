@@ -40,18 +40,18 @@ export class ErrorBoundary extends React.Component<
       }
 
       return (
-        <div className="min-h-screen bg-[#FAF8FC] text-[#241A31] flex items-center justify-center p-6">
-          <div className="max-w-md w-full bg-white border border-[#E4DBEE] rounded-2xl p-8 text-center">
-            <h2 className="font-display text-2xl font-semibold text-[#241A31] mb-3">
+        <div className="min-h-screen bg-[#FCFAFE] text-[#1E1B24] flex items-center justify-center p-6">
+          <div className="max-w-md w-full bg-white border border-[#E7DCF5] rounded-2xl p-8 text-center">
+            <h2 className="font-display text-2xl font-semibold text-[#1E1B24] mb-3">
               Algo salió mal en Skarlata DyA
             </h2>
-            <p className="text-sm text-[#625474] leading-relaxed mb-6">
+            <p className="text-sm text-[#5A506B] leading-relaxed mb-6">
               {friendlyMessage}
             </p>
             <button
               type="button"
               onClick={() => window.location.reload()}
-              className="px-5 py-2.5 bg-[#6D4C94] hover:bg-[#573A7A] text-white text-sm font-medium rounded-xl transition-colors min-h-[44px]"
+              className="px-5 py-2.5 bg-[#7852B2] hover:bg-[#603D96] text-white text-sm font-medium rounded-xl transition-colors min-h-[44px]"
             >
               Recargar tienda
             </button>

@@ -352,21 +352,21 @@ export function CheckoutModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-end md:items-center justify-center bg-[#241A31]/50 backdrop-blur-sm p-0 md:p-6"
+      className="fixed inset-0 z-50 flex items-end md:items-center justify-center bg-[#1E1B24]/50 backdrop-blur-sm p-0 md:p-6"
       role="dialog"
       aria-modal="true"
       aria-label="Pasarela de pago segura"
       onClick={confirmedOrder ? handleCloseAfterConfirm : onClose}
     >
       <div
-        className="w-full md:max-w-2xl max-h-[94vh] bg-white rounded-t-3xl md:rounded-2xl border border-[#E4DBEE] overflow-hidden flex flex-col"
+        className="w-full md:max-w-2xl max-h-[94vh] bg-white rounded-t-3xl md:rounded-2xl border border-[#E7DCF5] overflow-hidden flex flex-col"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
-        <div className="px-5 py-4 border-b border-[#E4DBEE] flex items-center justify-between bg-[#FAF8FC]">
+        <div className="px-5 py-4 border-b border-[#E7DCF5] flex items-center justify-between bg-[#FCFAFE]">
           <div className="flex items-center gap-2">
-            <Lock className="w-4 h-4 text-[#6D4C94]" />
-            <h2 className="font-display text-2xl font-semibold text-[#241A31]">
+            <Lock className="w-4 h-4 text-[#7852B2]" />
+            <h2 className="font-display text-2xl font-semibold text-[#1E1B24]">
               {confirmedOrder ? 'Pedido confirmado' : 'Pasarela de Pago Segura'}
             </h2>
           </div>
@@ -374,7 +374,7 @@ export function CheckoutModal({
             type="button"
             onClick={confirmedOrder ? handleCloseAfterConfirm : onClose}
             aria-label="Cerrar pasarela de pago"
-            className="w-10 h-10 flex items-center justify-center rounded-xl text-[#625474] hover:bg-[#F4EFF9] transition-colors cursor-pointer"
+            className="w-10 h-10 flex items-center justify-center rounded-xl text-[#5A506B] hover:bg-[#F4EFFB] transition-colors cursor-pointer"
           >
             <X className="w-5 h-5" />
           </button>
@@ -382,20 +382,20 @@ export function CheckoutModal({
 
         {confirmedOrder ? (
           <div className="p-6 sm:p-8 text-center overflow-y-auto space-y-5">
-            <div className="w-14 h-14 rounded-2xl bg-[#EBF7F0] text-[#2E6F4E] flex items-center justify-center mx-auto">
+            <div className="w-14 h-14 rounded-2xl bg-[#EBF7F0] text-[#2E7D6B] flex items-center justify-center mx-auto">
               <CheckCircle2 className="w-7 h-7" />
             </div>
 
             <div>
-              <p className="text-xs uppercase tracking-wider text-[#625474] mb-1">
+              <p className="text-xs uppercase tracking-wider text-[#5A506B] mb-1">
                 Orden registrada en Skarlata DyA
               </p>
-              <h3 className="font-display text-3xl font-semibold text-[#241A31]">
+              <h3 className="font-display text-3xl font-semibold text-[#1E1B24]">
                 Pedido #{confirmedOrder.orderNumber}
               </h3>
-              <p className="text-sm text-[#625474] mt-2 max-w-md mx-auto">
+              <p className="text-sm text-[#5A506B] mt-2 max-w-md mx-auto">
                 Recibimos tu solicitud de confección y el resumen de pago por{' '}
-                <strong className="font-mono tabular-nums text-[#241A31]">
+                <strong className="font-mono tabular-nums text-[#1E1B24]">
                   {formatCurrency(confirmedOrder.total)}
                 </strong>
                 . Podés seguir el avance en tiempo real desde Mis Pedidos.
@@ -409,7 +409,7 @@ export function CheckoutModal({
                   handleCloseAfterConfirm();
                   onViewOrders();
                 }}
-                className="px-6 py-3 min-h-[46px] bg-[#6D4C94] hover:bg-[#573A7A] text-white text-sm font-medium rounded-xl transition-colors cursor-pointer"
+                className="px-6 py-3 min-h-[46px] bg-[#7852B2] hover:bg-[#603D96] text-white text-sm font-medium rounded-xl transition-colors cursor-pointer"
               >
                 Ver estado en Mis Pedidos
               </button>
@@ -420,9 +420,9 @@ export function CheckoutModal({
                 )}`}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="inline-flex items-center justify-center gap-2 px-5 py-3 min-h-[46px] bg-[#FAF8FC] hover:bg-[#F4EFF9] border border-[#E4DBEE] text-[#241A31] text-sm font-medium rounded-xl transition-colors"
+                className="inline-flex items-center justify-center gap-2 px-5 py-3 min-h-[46px] bg-[#FCFAFE] hover:bg-[#F4EFFB] border border-[#E7DCF5] text-[#1E1B24] text-sm font-medium rounded-xl transition-colors"
               >
-                <MessageCircle className="w-4 h-4 text-[#6D4C94]" />
+                <MessageCircle className="w-4 h-4 text-[#7852B2]" />
                 <span>Avisar por WhatsApp</span>
               </a>
             </div>
@@ -434,13 +434,13 @@ export function CheckoutModal({
           >
             {/* Section 1: Shipping & Contact */}
             <div className="space-y-3">
-              <h3 className="text-xs font-semibold uppercase tracking-wider text-[#6D4C94]">
+              <h3 className="text-xs font-semibold uppercase tracking-wider text-[#7852B2]">
                 1. Datos de contacto y envío
               </h3>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-xs font-medium text-[#241A31] mb-1">
+                  <label className="block text-xs font-medium text-[#1E1B24] mb-1">
                     Nombre y apellido
                   </label>
                   <input
@@ -450,11 +450,11 @@ export function CheckoutModal({
                     value={customerName}
                     onChange={(e) => setCustomerName(e.target.value)}
                     placeholder="María González"
-                    className="w-full px-3.5 py-2.5 min-h-[42px] bg-[#FAF8FC] border border-[#E4DBEE] rounded-xl text-sm text-[#241A31] focus:outline-none focus:border-[#6D4C94]"
+                    className="w-full px-3.5 py-2.5 min-h-[42px] bg-[#FCFAFE] border border-[#E7DCF5] rounded-xl text-sm text-[#1E1B24] focus:outline-none focus:border-[#7852B2]"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-medium text-[#241A31] mb-1">
+                  <label className="block text-xs font-medium text-[#1E1B24] mb-1">
                     Email
                   </label>
                   <input
@@ -464,11 +464,11 @@ export function CheckoutModal({
                     value={customerEmail}
                     onChange={(e) => setCustomerEmail(e.target.value)}
                     placeholder="maria@correo.com"
-                    className="w-full px-3.5 py-2.5 min-h-[42px] bg-[#FAF8FC] border border-[#E4DBEE] rounded-xl text-sm text-[#241A31] focus:outline-none focus:border-[#6D4C94]"
+                    className="w-full px-3.5 py-2.5 min-h-[42px] bg-[#FCFAFE] border border-[#E7DCF5] rounded-xl text-sm text-[#1E1B24] focus:outline-none focus:border-[#7852B2]"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-medium text-[#241A31] mb-1">
+                  <label className="block text-xs font-medium text-[#1E1B24] mb-1">
                     WhatsApp / Teléfono
                   </label>
                   <input
@@ -478,11 +478,11 @@ export function CheckoutModal({
                     value={customerPhone}
                     onChange={(e) => setCustomerPhone(e.target.value)}
                     placeholder="+54 9 11 5555-0192"
-                    className="w-full px-3.5 py-2.5 min-h-[42px] bg-[#FAF8FC] border border-[#E4DBEE] rounded-xl text-sm text-[#241A31] focus:outline-none focus:border-[#6D4C94]"
+                    className="w-full px-3.5 py-2.5 min-h-[42px] bg-[#FCFAFE] border border-[#E7DCF5] rounded-xl text-sm text-[#1E1B24] focus:outline-none focus:border-[#7852B2]"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-medium text-[#241A31] mb-1">
+                  <label className="block text-xs font-medium text-[#1E1B24] mb-1">
                     Ciudad / Provincia
                   </label>
                   <input
@@ -492,13 +492,13 @@ export function CheckoutModal({
                     value={shippingCity}
                     onChange={(e) => setShippingCity(e.target.value)}
                     placeholder="Córdoba Capital"
-                    className="w-full px-3.5 py-2.5 min-h-[42px] bg-[#FAF8FC] border border-[#E4DBEE] rounded-xl text-sm text-[#241A31] focus:outline-none focus:border-[#6D4C94]"
+                    className="w-full px-3.5 py-2.5 min-h-[42px] bg-[#FCFAFE] border border-[#E7DCF5] rounded-xl text-sm text-[#1E1B24] focus:outline-none focus:border-[#7852B2]"
                   />
                 </div>
               </div>
 
               <div>
-                <label className="block text-xs font-medium text-[#241A31] mb-1">
+                <label className="block text-xs font-medium text-[#1E1B24] mb-1">
                   Dirección de entrega
                 </label>
                 <input
@@ -508,14 +508,14 @@ export function CheckoutModal({
                   value={shippingAddress}
                   onChange={(e) => setShippingAddress(e.target.value)}
                   placeholder="Calle, número, piso / departamento"
-                  className="w-full px-3.5 py-2.5 min-h-[42px] bg-[#FAF8FC] border border-[#E4DBEE] rounded-xl text-sm text-[#241A31] focus:outline-none focus:border-[#6D4C94]"
+                  className="w-full px-3.5 py-2.5 min-h-[42px] bg-[#FCFAFE] border border-[#E7DCF5] rounded-xl text-sm text-[#1E1B24] focus:outline-none focus:border-[#7852B2]"
                 />
               </div>
             </div>
 
             {/* Section 2: Payment Method */}
-            <div className="space-y-3 pt-4 border-t border-[#E4DBEE]">
-              <h3 className="text-xs font-semibold uppercase tracking-wider text-[#6D4C94]">
+            <div className="space-y-3 pt-4 border-t border-[#E7DCF5]">
+              <h3 className="text-xs font-semibold uppercase tracking-wider text-[#7852B2]">
                 2. Método de pago
               </h3>
 
@@ -525,11 +525,11 @@ export function CheckoutModal({
                   onClick={() => setPaymentMethod('card')}
                   className={`flex items-center gap-2.5 px-3.5 py-3 min-h-[46px] rounded-xl text-xs font-medium border transition-colors cursor-pointer ${
                     paymentMethod === 'card'
-                      ? 'bg-[#F4EFF9] border-[#6D4C94] text-[#241A31]'
-                      : 'bg-white border-[#E4DBEE] text-[#625474]'
+                      ? 'bg-[#F4EFFB] border-[#7852B2] text-[#1E1B24]'
+                      : 'bg-white border-[#E7DCF5] text-[#5A506B]'
                   }`}
                 >
-                  <CreditCard className="w-4 h-4 text-[#6D4C94] shrink-0" />
+                  <CreditCard className="w-4 h-4 text-[#7852B2] shrink-0" />
                   <span>Tarjeta</span>
                 </button>
                 <button
@@ -537,11 +537,11 @@ export function CheckoutModal({
                   onClick={() => setPaymentMethod('transfer')}
                   className={`flex items-center gap-2.5 px-3.5 py-3 min-h-[46px] rounded-xl text-xs font-medium border transition-colors cursor-pointer ${
                     paymentMethod === 'transfer'
-                      ? 'bg-[#F4EFF9] border-[#6D4C94] text-[#241A31]'
-                      : 'bg-white border-[#E4DBEE] text-[#625474]'
+                      ? 'bg-[#F4EFFB] border-[#7852B2] text-[#1E1B24]'
+                      : 'bg-white border-[#E7DCF5] text-[#5A506B]'
                   }`}
                 >
-                  <Landmark className="w-4 h-4 text-[#6D4C94] shrink-0" />
+                  <Landmark className="w-4 h-4 text-[#7852B2] shrink-0" />
                   <span>Transferencia</span>
                 </button>
                 <button
@@ -549,19 +549,19 @@ export function CheckoutModal({
                   onClick={() => setPaymentMethod('cod')}
                   className={`flex items-center gap-2.5 px-3.5 py-3 min-h-[46px] rounded-xl text-xs font-medium border transition-colors cursor-pointer ${
                     paymentMethod === 'cod'
-                      ? 'bg-[#F4EFF9] border-[#6D4C94] text-[#241A31]'
-                      : 'bg-white border-[#E4DBEE] text-[#625474]'
+                      ? 'bg-[#F4EFFB] border-[#7852B2] text-[#1E1B24]'
+                      : 'bg-white border-[#E7DCF5] text-[#5A506B]'
                   }`}
                 >
-                  <Banknote className="w-4 h-4 text-[#6D4C94] shrink-0" />
+                  <Banknote className="w-4 h-4 text-[#7852B2] shrink-0" />
                   <span>Contra entrega</span>
                 </button>
               </div>
 
               {paymentMethod === 'card' && (
-                <div className="p-4 bg-[#FAF8FC] border border-[#E4DBEE] rounded-xl space-y-3">
+                <div className="p-4 bg-[#FCFAFE] border border-[#E7DCF5] rounded-xl space-y-3">
                   <div>
-                    <label className="block text-xs font-medium text-[#241A31] mb-1">
+                    <label className="block text-xs font-medium text-[#1E1B24] mb-1">
                       Número de tarjeta
                     </label>
                     <input
@@ -573,12 +573,12 @@ export function CheckoutModal({
                         setCardNumber(formatCardNumber(e.target.value))
                       }
                       placeholder="4532 •••• •••• ••••"
-                      className="w-full px-3.5 py-2.5 min-h-[42px] bg-white border border-[#E4DBEE] rounded-xl text-sm font-mono tabular-nums text-[#241A31] focus:outline-none focus:border-[#6D4C94]"
+                      className="w-full px-3.5 py-2.5 min-h-[42px] bg-white border border-[#E7DCF5] rounded-xl text-sm font-mono tabular-nums text-[#1E1B24] focus:outline-none focus:border-[#7852B2]"
                     />
                   </div>
                   <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
                     <div className="col-span-2 sm:col-span-1">
-                      <label className="block text-xs font-medium text-[#241A31] mb-1">
+                      <label className="block text-xs font-medium text-[#1E1B24] mb-1">
                         Titular
                       </label>
                       <input
@@ -587,11 +587,11 @@ export function CheckoutModal({
                         value={cardHolder}
                         onChange={(e) => setCardHolder(e.target.value)}
                         placeholder="Como figura en tarjeta"
-                        className="w-full px-3.5 py-2.5 min-h-[42px] bg-white border border-[#E4DBEE] rounded-xl text-sm text-[#241A31] focus:outline-none focus:border-[#6D4C94]"
+                        className="w-full px-3.5 py-2.5 min-h-[42px] bg-white border border-[#E7DCF5] rounded-xl text-sm text-[#1E1B24] focus:outline-none focus:border-[#7852B2]"
                       />
                     </div>
                     <div>
-                      <label className="block text-xs font-medium text-[#241A31] mb-1">
+                      <label className="block text-xs font-medium text-[#1E1B24] mb-1">
                         Vencimiento
                       </label>
                       <input
@@ -603,11 +603,11 @@ export function CheckoutModal({
                           setCardExpiry(formatExpiry(e.target.value))
                         }
                         placeholder="MM/AA"
-                        className="w-full px-3.5 py-2.5 min-h-[42px] bg-white border border-[#E4DBEE] rounded-xl text-sm font-mono tabular-nums text-[#241A31] focus:outline-none focus:border-[#6D4C94]"
+                        className="w-full px-3.5 py-2.5 min-h-[42px] bg-white border border-[#E7DCF5] rounded-xl text-sm font-mono tabular-nums text-[#1E1B24] focus:outline-none focus:border-[#7852B2]"
                       />
                     </div>
                     <div>
-                      <label className="block text-xs font-medium text-[#241A31] mb-1">
+                      <label className="block text-xs font-medium text-[#1E1B24] mb-1">
                         CVV
                       </label>
                       <input
@@ -620,45 +620,45 @@ export function CheckoutModal({
                           setCardCvv(e.target.value.replace(/\D/g, '').slice(0, 4))
                         }
                         placeholder="•••"
-                        className="w-full px-3.5 py-2.5 min-h-[42px] bg-white border border-[#E4DBEE] rounded-xl text-sm font-mono tabular-nums text-[#241A31] focus:outline-none focus:border-[#6D4C94]"
+                        className="w-full px-3.5 py-2.5 min-h-[42px] bg-white border border-[#E7DCF5] rounded-xl text-sm font-mono tabular-nums text-[#1E1B24] focus:outline-none focus:border-[#7852B2]"
                       />
                     </div>
                   </div>
-                  <p className="text-[11px] text-[#625474]">
+                  <p className="text-[11px] text-[#5A506B]">
                     Validación cifrada: solo registramos los últimos 4 dígitos para tu comprobante.
                   </p>
                 </div>
               )}
 
               {paymentMethod === 'transfer' && (
-                <div className="p-4 bg-[#FAF8FC] border border-[#E4DBEE] rounded-xl space-y-3">
+                <div className="p-4 bg-[#FCFAFE] border border-[#E7DCF5] rounded-xl space-y-3">
                   <div className="flex items-center justify-between gap-3">
                     <div>
-                      <p className="text-xs text-[#625474]">Alias bancario / Billetera</p>
-                      <p className="text-sm font-mono font-semibold text-[#241A31]">
+                      <p className="text-xs text-[#5A506B]">Alias bancario / Billetera</p>
+                      <p className="text-sm font-mono font-semibold text-[#1E1B24]">
                         SKARLATA.DYA.COSTURA
                       </p>
                     </div>
                     <button
                       type="button"
                       onClick={handleCopyAlias}
-                      className="inline-flex items-center gap-1.5 px-3 py-2 min-h-[38px] bg-white border border-[#E4DBEE] rounded-xl text-xs font-medium text-[#241A31] cursor-pointer"
+                      className="inline-flex items-center gap-1.5 px-3 py-2 min-h-[38px] bg-white border border-[#E7DCF5] rounded-xl text-xs font-medium text-[#1E1B24] cursor-pointer"
                     >
                       {copiedAlias ? (
                         <>
-                          <Check className="w-3.5 h-3.5 text-[#2E6F4E]" />
+                          <Check className="w-3.5 h-3.5 text-[#2E7D6B]" />
                           <span>Copiado</span>
                         </>
                       ) : (
                         <>
-                          <Copy className="w-3.5 h-3.5 text-[#6D4C94]" />
+                          <Copy className="w-3.5 h-3.5 text-[#7852B2]" />
                           <span>Copiar alias</span>
                         </>
                       )}
                     </button>
                   </div>
                   <div>
-                    <label className="block text-xs font-medium text-[#241A31] mb-1">
+                    <label className="block text-xs font-medium text-[#1E1B24] mb-1">
                       Número de operación o comprobante
                     </label>
                     <input
@@ -667,14 +667,14 @@ export function CheckoutModal({
                       value={transferRef}
                       onChange={(e) => setTransferRef(e.target.value)}
                       placeholder="Ej: OP-948271"
-                      className="w-full px-3.5 py-2.5 min-h-[42px] bg-white border border-[#E4DBEE] rounded-xl text-sm font-mono text-[#241A31] focus:outline-none focus:border-[#6D4C94]"
+                      className="w-full px-3.5 py-2.5 min-h-[42px] bg-white border border-[#E7DCF5] rounded-xl text-sm font-mono text-[#1E1B24] focus:outline-none focus:border-[#7852B2]"
                     />
                   </div>
                 </div>
               )}
 
               {paymentMethod === 'cod' && (
-                <div className="p-4 bg-[#FAF8FC] border border-[#E4DBEE] rounded-xl text-xs text-[#625474] leading-relaxed">
+                <div className="p-4 bg-[#FCFAFE] border border-[#E7DCF5] rounded-xl text-xs text-[#5A506B] leading-relaxed">
                   Abonás en efectivo o transferencia al recibir tu paquete. Confirmaremos el horario de entrega por WhatsApp.
                 </div>
               )}
@@ -690,13 +690,13 @@ export function CheckoutModal({
             )}
 
             {/* Summary & Pay Button */}
-            <div className="pt-4 border-t border-[#E4DBEE] flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div className="pt-4 border-t border-[#E7DCF5] flex flex-col sm:flex-row sm:items-center justify-between gap-4">
               <div>
-                <p className="text-xs text-[#625474]">
+                <p className="text-xs text-[#5A506B]">
                   {items.reduce((acc, i) => acc + i.quantity, 0)} piezas · Envío{' '}
                   {shippingCost === 0 ? 'bonificado' : formatCurrency(shippingCost)}
                 </p>
-                <p className="text-xl font-semibold font-mono tabular-nums text-[#241A31]">
+                <p className="text-xl font-semibold font-mono tabular-nums text-[#1E1B24]">
                   Total: {formatCurrency(total)}
                 </p>
               </div>
@@ -704,7 +704,7 @@ export function CheckoutModal({
               <button
                 type="submit"
                 disabled={submitting}
-                className="px-6 py-3.5 min-h-[48px] bg-[#6D4C94] hover:bg-[#573A7A] disabled:bg-[#B8A4CF] text-white text-sm font-medium rounded-xl transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                className="px-6 py-3.5 min-h-[48px] bg-[#7852B2] hover:bg-[#603D96] disabled:bg-[#B8A4CF] text-white text-sm font-medium rounded-xl transition-colors whitespace-nowrap shrink-0 cursor-pointer"
               >
                 {submitting
                   ? 'Procesando pedido...'
