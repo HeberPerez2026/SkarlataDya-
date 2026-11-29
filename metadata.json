@@ -1,0 +1,6 @@
+{
+  "name": "Skarlata DyA — Costura Creativa",
+  "description": "Tienda artesanal de bolsos, cartucheras, estuches y organizadores hechos a mano con diseños personalizados, pasarela de pagos y gestión en tiempo real.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,320 @@
+{
+  "entities": {
+    "Product": {
+      "title": "Product",
+      "description": "Handmade bag, pouch, or organizer item available in the Skarlata DyA catalog.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 100,
+          "description": "Display title of the handmade product."
+        },
+        "category": {
+          "type": "string",
+          "enum": ["Bolsos", "Cartucheras", "Estuches", "Organizadores", "Accesorios"],
+          "description": "Product category."
+        },
+        "description": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 600,
+          "description": "Detailed description including dimensions and materials."
+        },
+        "price": {
+          "type": "number",
+          "description": "Unit price in local currency."
+        },
+        "stock": {
+          "type": "integer",
+          "description": "Current available inventory count."
+        },
+        "imageUrl": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 500,
+          "description": "Path or URL to the product photograph."
+        },
+        "colors": {
+          "type": "array",
+          "description": "Available fabric color variants (max 8)."
+        },
+        "customizable": {
+          "type": "boolean",
+          "description": "Whether the customer can request custom embroidery or design notes."
+        },
+        "featured": {
+          "type": "boolean",
+          "description": "Whether the product is highlighted on the storefront."
+        },
+        "active": {
+          "type": "boolean",
+          "description": "Whether the product is currently visible for purchase."
+        },
+        "salesCount": {
+          "type": "integer",
+          "description": "Total units sold."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "name",
+        "category",
+        "description",
+        "price",
+        "stock",
+        "imageUrl",
+        "colors",
+        "customizable",
+        "featured",
+        "active",
+        "salesCount",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Order": {
+      "title": "Order",
+      "description": "Customer order with custom design specifications and payment summary.",
+      "type": "object",
+      "properties": {
+        "orderNumber": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 24,
+          "pattern": "^SK-[0-9A-Z]+$",
+          "description": "Human-readable order code."
+        },
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Authenticated customer UID."
+        },
+        "customerName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 100
+        },
+        "customerEmail": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 150
+        },
+        "customerPhone": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 40
+        },
+        "shippingAddress": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 250
+        },
+        "shippingCity": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 100
+        },
+        "items": {
+          "type": "array",
+          "description": "Purchased items with customization choices (max 20)."
+        },
+        "subtotal": {
+          "type": "number"
+        },
+        "shippingCost": {
+          "type": "number"
+        },
+        "total": {
+          "type": "number"
+        },
+        "paymentMethod": {
+          "type": "string",
+          "enum": ["card", "transfer", "cod"]
+        },
+        "paymentStatus": {
+          "type": "string",
+          "enum": ["paid", "pending"]
+        },
+        "paymentLast4": {
+          "type": "string",
+          "maxLength": 4
+        },
+        "paymentReference": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 64
+        },
+        "status": {
+          "type": "string",
+          "enum": ["pendiente", "en_confeccion", "enviado", "entregado", "cancelado"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "orderNumber",
+        "userId",
+        "customerName",
+        "customerEmail",
+        "customerPhone",
+        "shippingAddress",
+        "shippingCity",
+        "items",
+        "subtotal",
+        "shippingCost",
+        "total",
+        "paymentMethod",
+        "paymentStatus",
+        "paymentLast4",
+        "paymentReference",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Customer": {
+      "title": "Customer",
+      "description": "Customer CRM profile isolated to the customer and admins.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 100
+        },
+        "email": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 150
+        },
+        "phone": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 40
+        },
+        "city": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 100
+        },
+        "address": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 250
+        },
+        "ordersCount": {
+          "type": "integer"
+        },
+        "totalSpent": {
+          "type": "number"
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "lastOrderAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "uid",
+        "name",
+        "email",
+        "phone",
+        "city",
+        "address",
+        "ordersCount",
+        "totalSpent",
+        "notes",
+        "lastOrderAt",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "AdminUser": {
+      "title": "AdminUser",
+      "description": "Authorized administrator identity record.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 150
+        },
+        "role": {
+          "type": "string",
+          "enum": ["admin"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "email", "role", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/products/{productId}": {
+      "schema": {
+        "$ref": "#/entities/Product"
+      },
+      "description": "Publicly readable catalog of handmade products; admin-managed except customer stock decrements on purchase."
+    },
+    "/orders/{orderId}": {
+      "schema": {
+        "$ref": "#/entities/Order"
+      },
+      "description": "Private customer orders readable only by the order owner or verified admins."
+    },
+    "/customers/{customerId}": {
+      "schema": {
+        "$ref": "#/entities/Customer"
+      },
+      "description": "PII-isolated customer CRM profiles keyed by customer UID; readable/writable only by the owner or admins."
+    },
+    "/admins/{adminId}": {
+      "schema": {
+        "$ref": "#/entities/AdminUser"
+      },
+      "description": "Admin role registry; readable only by admins and immutable from non-admin clients."
+    }
+  }
+}
