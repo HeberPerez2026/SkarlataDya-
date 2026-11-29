@@ -34,8 +34,8 @@
         "imageUrl": {
           "type": "string",
           "minLength": 1,
-          "maxLength": 500,
-          "description": "Path or URL to the product photograph."
+          "maxLength": 350000,
+          "description": "Path, HTTPS URL, or compressed local image data URI."
         },
         "colors": {
           "type": "array",
@@ -56,6 +56,18 @@
         "salesCount": {
           "type": "integer",
           "description": "Total units sold."
+        },
+        "displayOrder": {
+          "type": "integer",
+          "description": "Drag-and-drop catalog position order."
+        },
+        "imagePosX": {
+          "type": "number",
+          "description": "Horizontal focal point percentage (0-100)."
+        },
+        "imagePosY": {
+          "type": "number",
+          "description": "Vertical focal point percentage (0-100)."
         },
         "createdAt": {
           "type": "string",
@@ -141,7 +153,7 @@
         },
         "paymentMethod": {
           "type": "string",
-          "enum": ["card", "transfer", "cod"]
+          "enum": ["card", "transfer", "cod", "mercadopago"]
         },
         "paymentStatus": {
           "type": "string",
@@ -348,7 +360,7 @@
     },
     "SiteConfig": {
       "title": "SiteConfig",
-      "description": "Live storefront visual configuration (texts, theme colors, media sizes, categories).",
+      "description": "Live storefront visual configuration (texts, theme colors, media sizes, shipping, whatsapp, categories).",
       "type": "object",
       "properties": {
         "brandName": {
@@ -372,6 +384,14 @@
         "categories": {
           "type": "array",
           "description": "Ordered list of active storefront categories (max 20)."
+        },
+        "shippingCost": {
+          "type": "number",
+          "description": "Configurable flat shipping cost in ARS."
+        },
+        "freeShippingThreshold": {
+          "type": "number",
+          "description": "Subtotal threshold for free shipping (0 disables)."
         },
         "updatedBy": {
           "type": "string",
@@ -431,7 +451,7 @@
       "schema": {
         "$ref": "#/entities/SiteConfig"
       },
-      "description": "Publicly readable site theme, texts, media sizes, and categories; writable only by admins and superadmins."
+      "description": "Publicly readable site theme, texts, media sizes, shipping fees, WhatsApp contact, and categories; writable only by admins and superadmins."
     }
   }
 }

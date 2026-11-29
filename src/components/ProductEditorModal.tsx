@@ -1,6 +1,6 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { doc, serverTimestamp, setDoc, updateDoc } from 'firebase/firestore';
-import { X } from 'lucide-react';
+import { Upload, X, Check } from 'lucide-react';
 import { db, handleFirestoreError, OperationType } from '../firebase';
 import { Product, ProductCategory } from '../types';
 import {
@@ -14,6 +14,7 @@ interface ProductEditorModalProps {
   onClose: () => void;
   product: Product | null;
   categories: string[];
+  nextDisplayOrder?: number;
 }
 
 interface ProductFormState {
@@ -29,17 +30,72 @@ interface ProductFormState {
   featured: boolean;
   active: boolean;
   salesCount: number;
+  displayOrder: number;
+  imagePosX: number;
+  imagePosY: number;
 }
 
 const ALL_FABRIC_TONES = Object.keys(FABRIC_COLOR_HEX);
+
+async function compressLocalImageFile(file: File): Promise<string> {
+  const objectUrl = URL.createObjectURL(file);
+  try {
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const el = new Image();
+      el.onload = () => resolve(el);
+      el.onerror = () => reject(new Error('No se pudo leer la imagen'));
+      el.src = objectUrl;
+    });
+
+    const maxDim = 840;
+    const ratio = Math.min(1, maxDim / Math.max(img.width, img.height));
+    const width = Math.max(1, Math.round(img.width * ratio));
+    const height = Math.max(1, Math.round(img.height * ratio));
+
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) {
+      throw new Error('No se pudo procesar la imagen');
+    }
+    ctx.drawImage(img, 0, 0, width, height);
+
+    let dataUrl = canvas.toDataURL('image/jpeg', 0.82);
+    if (dataUrl.length > 260000) {
+      dataUrl = canvas.toDataURL('image/jpeg', 0.65);
+    }
+    if (dataUrl.length > 340000) {
+      const smallCanvas = document.createElement('canvas');
+      smallCanvas.width = Math.max(1, Math.round(width * 0.7));
+      smallCanvas.height = Math.max(1, Math.round(height * 0.7));
+      const smallCtx = smallCanvas.getContext('2d');
+      if (smallCtx) {
+        smallCtx.drawImage(
+          canvas,
+          0,
+          0,
+          smallCanvas.width,
+          smallCanvas.height
+        );
+        dataUrl = smallCanvas.toDataURL('image/jpeg', 0.65);
+      }
+    }
+    return dataUrl;
+  } finally {
+    URL.revokeObjectURL(objectUrl);
+  }
+}
 
 export function ProductEditorModal({
   isOpen,
   onClose,
   product,
   categories,
+  nextDisplayOrder = 0,
 }: ProductEditorModalProps) {
   const defaultCategory = categories[0] || 'Bolsos';
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const [form, setForm] = useState<ProductFormState>({
     name: '',
@@ -53,11 +109,19 @@ export function ProductEditorModal({
     featured: false,
     active: true,
     salesCount: 0,
+    displayOrder: nextDisplayOrder,
+    imagePosX: 50,
+    imagePosY: 50,
   });
   const [saving, setSaving] = useState(false);
+  const [uploadingFile, setUploadingFile] = useState(false);
+  const [uploadError, setUploadError] = useState('');
+  const [localFileLabel, setLocalFileLabel] = useState('');
 
   useEffect(() => {
     if (!isOpen) return;
+    setUploadError('');
+    setLocalFileLabel('');
     if (product) {
       setForm({
         id: product.id,
@@ -73,6 +137,12 @@ export function ProductEditorModal({
         featured: product.featured,
         active: product.active,
         salesCount: product.salesCount || 0,
+        displayOrder:
+          typeof product.displayOrder === 'number' ? product.displayOrder : 0,
+        imagePosX:
+          typeof product.imagePosX === 'number' ? product.imagePosX : 50,
+        imagePosY:
+          typeof product.imagePosY === 'number' ? product.imagePosY : 50,
       });
     } else {
       setForm({
@@ -87,9 +157,12 @@ export function ProductEditorModal({
         featured: false,
         active: true,
         salesCount: 0,
+        displayOrder: nextDisplayOrder,
+        imagePosX: 50,
+        imagePosY: 50,
       });
     }
-  }, [isOpen, product, defaultCategory]);
+  }, [isOpen, product, defaultCategory, nextDisplayOrder]);
 
   if (!isOpen) return null;
 
@@ -110,6 +183,38 @@ export function ProductEditorModal({
     });
   };
 
+  const handleLocalFileSelected = async (
+    e: React.ChangeEvent<HTMLInputElement>
+  ) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setUploadError('');
+
+    if (!file.type.startsWith('image/')) {
+      setUploadError('Seleccioná un archivo de imagen válido (JPG, PNG o WebP).');
+      return;
+    }
+
+    setUploadingFile(true);
+    try {
+      const compressedDataUrl = await compressLocalImageFile(file);
+      if (compressedDataUrl.length > 350000) {
+        setUploadError(
+          'La imagen sigue siendo muy pesada. Probá con una foto más liviana.'
+        );
+        return;
+      }
+      setForm((prev) => ({ ...prev, imageUrl: compressedDataUrl }));
+      const approxKb = Math.round((compressedDataUrl.length * 0.75) / 1024);
+      setLocalFileLabel(`${file.name} (${approxKb} KB)`);
+    } catch {
+      setUploadError('No pudimos leer esa imagen desde tu dispositivo.');
+    } finally {
+      setUploadingFile(false);
+      e.target.value = '';
+    }
+  };
+
   const handleSaveProduct = async (e: React.FormEvent) => {
     e.preventDefault();
     const cleanName = form.name.trim().slice(0, 100);
@@ -117,7 +222,7 @@ export function ProductEditorModal({
     const cleanDesc = form.description.trim().slice(0, 600);
     const parsedPrice = Math.max(1, Number(form.price) || 0);
     const parsedStock = Math.max(0, Math.floor(Number(form.stock) || 0));
-    const cleanImage = form.imageUrl.trim().slice(0, 500);
+    const cleanImage = form.imageUrl.trim().slice(0, 350000);
     const cleanColors =
       form.colors.length > 0 ? form.colors.slice(0, 8) : ['Lavanda Pastel'];
 
@@ -137,6 +242,9 @@ export function ProductEditorModal({
           customizable: form.customizable,
           featured: form.featured,
           active: form.active,
+          displayOrder: form.displayOrder,
+          imagePosX: form.imagePosX,
+          imagePosY: form.imagePosY,
           updatedAt: serverTimestamp(),
         });
       } else {
@@ -161,6 +269,9 @@ export function ProductEditorModal({
           featured: form.featured,
           active: form.active,
           salesCount: 0,
+          displayOrder: form.displayOrder,
+          imagePosX: form.imagePosX,
+          imagePosY: form.imagePosY,
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
         });
@@ -292,38 +403,99 @@ export function ProductEditorModal({
             />
           </div>
 
-          <div>
-            <label className="block text-xs font-medium text-[var(--sk-text)] mb-1.5">
-              Fotografía del producto
-            </label>
-            <div className="grid grid-cols-3 sm:grid-cols-6 gap-2 mb-2">
-              {PRESET_PRODUCT_IMAGES.map((preset) => (
-                <button
-                  key={preset.url}
-                  type="button"
-                  onClick={() => setForm({ ...form, imageUrl: preset.url })}
-                  title={preset.label}
-                  className={`aspect-square rounded-xl overflow-hidden border-2 cursor-pointer ${
-                    form.imageUrl === preset.url
-                      ? 'border-[var(--sk-primary)]'
-                      : 'border-transparent opacity-75 hover:opacity-100'
-                  }`}
-                >
-                  <SafeImage
-                    src={preset.url}
-                    alt={preset.label}
-                    className="w-full h-full object-cover"
-                  />
-                </button>
-              ))}
+          {/* Product Photo: Local Upload Button + Preview + Presets + URL */}
+          <div className="space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <label className="text-xs font-medium text-[var(--sk-text)]">
+                Fotografía del producto
+              </label>
+
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept="image/*"
+                onChange={handleLocalFileSelected}
+                className="hidden"
+              />
+
+              <button
+                type="button"
+                disabled={uploadingFile}
+                onClick={() => fileInputRef.current?.click()}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 min-h-[38px] bg-[var(--sk-primary)] hover:bg-[var(--sk-primary-hover)] text-white text-xs font-medium rounded-xl transition-colors cursor-pointer"
+              >
+                <Upload className="w-3.5 h-3.5" />
+                <span>
+                  {uploadingFile
+                    ? 'Optimizando foto...'
+                    : 'Subir foto desde archivo local'}
+                </span>
+              </button>
             </div>
+
+            {localFileLabel && (
+              <p className="text-xs font-medium text-[var(--sk-mint)] inline-flex items-center gap-1">
+                <Check className="w-3.5 h-3.5" />
+                <span>Cargada: {localFileLabel}</span>
+              </p>
+            )}
+
+            {uploadError && (
+              <p className="text-xs font-medium text-[#9E2A4D]">{uploadError}</p>
+            )}
+
+            <div className="flex items-center gap-3">
+              <div className="w-20 h-20 rounded-xl overflow-hidden border border-[var(--sk-border)] bg-[var(--sk-canvas)] shrink-0">
+                <SafeImage
+                  src={form.imageUrl}
+                  alt={form.name || 'Vista previa'}
+                  className="w-full h-full object-cover"
+                  style={{
+                    objectPosition: `${form.imagePosX}% ${form.imagePosY}%`,
+                  }}
+                />
+              </div>
+
+              <div className="flex-1 grid grid-cols-3 sm:grid-cols-6 gap-2">
+                {PRESET_PRODUCT_IMAGES.map((preset) => (
+                  <button
+                    key={preset.url}
+                    type="button"
+                    onClick={() => {
+                      setLocalFileLabel('');
+                      setForm({ ...form, imageUrl: preset.url });
+                    }}
+                    title={preset.label}
+                    className={`aspect-square rounded-xl overflow-hidden border-2 cursor-pointer ${
+                      form.imageUrl === preset.url
+                        ? 'border-[var(--sk-primary)]'
+                        : 'border-transparent opacity-75 hover:opacity-100'
+                    }`}
+                  >
+                    <SafeImage
+                      src={preset.url}
+                      alt={preset.label}
+                      className="w-full h-full object-cover"
+                    />
+                  </button>
+                ))}
+              </div>
+            </div>
+
             <input
               type="text"
               required
-              maxLength={500}
-              value={form.imageUrl}
-              onChange={(e) => setForm({ ...form, imageUrl: e.target.value })}
-              placeholder="/src/assets/images/... o https://..."
+              maxLength={350000}
+              value={form.imageUrl.startsWith('data:') ? '' : form.imageUrl}
+              onChange={(e) => {
+                setLocalFileLabel('');
+                setForm({ ...form, imageUrl: e.target.value });
+              }}
+              placeholder={
+                form.imageUrl.startsWith('data:')
+                  ? 'Foto local cargada y optimizada (o pegá una URL https://... para reemplazarla)'
+                  : 'Pegá una URL https://... o subí una foto local arriba'
+              }
               className="w-full px-3.5 py-2 min-h-[40px] bg-[var(--sk-canvas)] border border-[var(--sk-border)] rounded-xl text-xs font-mono text-[var(--sk-text)] focus:outline-none focus:border-[var(--sk-primary)]"
             />
           </div>

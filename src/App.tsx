@@ -14,6 +14,7 @@ import {
   setDoc,
   updateDoc,
   where,
+  writeBatch,
 } from 'firebase/firestore';
 import { Instagram, Facebook, MessageCircle } from 'lucide-react';
 import {
@@ -24,7 +25,7 @@ import {
   resolveUserRoleAndClaimInvite,
   testConnection,
 } from './firebase';
-import { STARTER_PRODUCTS, SOCIAL_LINKS } from './data/starterCatalog';
+import { buildWhatsAppUrl } from './data/starterCatalog';
 import {
   DEFAULT_CATEGORIES,
   DEFAULT_SITE_CONFIG,
@@ -36,6 +37,7 @@ import {
   CartItem,
   Product,
   SiteConfig,
+  SiteMediaConfig,
   UserRole,
 } from './types';
 import { ErrorBoundary } from './components/ErrorBoundary';
@@ -140,7 +142,7 @@ function StorefrontApp() {
     return () => unsubConfig();
   }, [editMode]);
 
-  // Real-time storefront catalog subscription
+  // Real-time storefront catalog subscription (starts completely empty until admin adds products)
   useEffect(() => {
     const q = canEdit
       ? collection(db, 'products')
@@ -149,22 +151,12 @@ function StorefrontApp() {
     const unsub = onSnapshot(
       q,
       (snap) => {
-        if (snap.empty) {
-          setProducts(
-            STARTER_PRODUCTS.map((p) => ({
-              ...p,
-              isStarterOnly: true,
-            }))
-          );
-        } else {
-          setProducts(
-            snap.docs.map((d) => ({
-              id: d.id,
-              ...(d.data() as Omit<Product, 'id'>),
-              isStarterOnly: false,
-            }))
-          );
-        }
+        setProducts(
+          snap.docs.map((d) => ({
+            id: d.id,
+            ...(d.data() as Omit<Product, 'id'>),
+          }))
+        );
         setLoadingProducts(false);
       },
       (error) => {
@@ -184,13 +176,16 @@ function StorefrontApp() {
         media: cfg.media,
         texts: cfg.texts,
         categories: cfg.categories,
+        shippingCost: cfg.shippingCost,
+        freeShippingThreshold: cfg.freeShippingThreshold,
       });
     return clean(draftConfig) !== clean(publishedConfig);
   }, [draftConfig, publishedConfig]);
 
-  const activeSiteConfig = canEdit && (editMode || activeView === 'admin')
-    ? draftConfig
-    : publishedConfig;
+  const activeSiteConfig =
+    canEdit && (editMode || activeView === 'admin')
+      ? draftConfig
+      : publishedConfig;
 
   const themeCssVars = useMemo(
     () =>
@@ -222,7 +217,8 @@ function StorefrontApp() {
     const safeCategories =
       sanitizedCategories.length > 0 ? sanitizedCategories : DEFAULT_CATEGORIES;
 
-    const cleanBrand = draftConfig.brandName.trim().slice(0, 80) || 'Skarlata DyA';
+    const cleanBrand =
+      draftConfig.brandName.trim().slice(0, 80) || 'Skarlata DyA';
 
     const payload = {
       brandName: cleanBrand,
@@ -231,11 +227,16 @@ function StorefrontApp() {
       media: {
         ...draftConfig.media,
         bannerUrl:
-          draftConfig.media.bannerUrl.trim().slice(0, 500) ||
+          draftConfig.media.bannerUrl.trim().slice(0, 350000) ||
           DEFAULT_SITE_CONFIG.media.bannerUrl,
       },
       texts: draftConfig.texts,
       categories: safeCategories,
+      shippingCost: Math.max(0, Number(draftConfig.shippingCost) || 0),
+      freeShippingThreshold: Math.max(
+        0,
+        Number(draftConfig.freeShippingThreshold) || 0
+      ),
       updatedBy: user.uid,
       updatedAt: serverTimestamp(),
     };
@@ -246,6 +247,8 @@ function StorefrontApp() {
         ...draftConfig,
         brandName: cleanBrand,
         categories: safeCategories,
+        shippingCost: payload.shippingCost,
+        freeShippingThreshold: payload.freeShippingThreshold,
       });
       setSaveFeedback('Cambios publicados');
       window.setTimeout(() => setSaveFeedback(''), 2500);
@@ -285,8 +288,72 @@ function StorefrontApp() {
     setIsEditorDrawerOpen(true);
   };
 
+  const handleUpdateMedia = (patch: Partial<SiteMediaConfig>) => {
+    setDraftConfig((prev) => ({
+      ...prev,
+      media: {
+        ...prev.media,
+        ...patch,
+      },
+    }));
+  };
+
+  const handleReorderProducts = async (
+    draggedId: string,
+    targetId: string
+  ) => {
+    if (!canEdit || draggedId === targetId) return;
+
+    const sorted = [...products].sort((a, b) => {
+      const orderA =
+        typeof a.displayOrder === 'number' ? a.displayOrder : 999999;
+      const orderB =
+        typeof b.displayOrder === 'number' ? b.displayOrder : 999999;
+      if (orderA !== orderB) return orderA - orderB;
+      if (a.featured !== b.featured) return a.featured ? -1 : 1;
+      return (b.salesCount || 0) - (a.salesCount || 0);
+    });
+
+    const fromIndex = sorted.findIndex((p) => p.id === draggedId);
+    const toIndex = sorted.findIndex((p) => p.id === targetId);
+    if (fromIndex < 0 || toIndex < 0) return;
+
+    const [moved] = sorted.splice(fromIndex, 1);
+    sorted.splice(toIndex, 0, moved);
+
+    try {
+      const batch = writeBatch(db);
+      sorted.forEach((prod, index) => {
+        batch.update(doc(db, 'products', prod.id), {
+          displayOrder: index,
+          updatedAt: serverTimestamp(),
+        });
+      });
+      await batch.commit();
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, 'products');
+    }
+  };
+
+  const handleUpdateProductImagePosition = async (
+    productId: string,
+    posX: number,
+    posY: number
+  ) => {
+    if (!canEdit) return;
+    try {
+      await updateDoc(doc(db, 'products', productId), {
+        imagePosX: Math.max(0, Math.min(100, posX)),
+        imagePosY: Math.max(0, Math.min(100, posY)),
+        updatedAt: serverTimestamp(),
+      });
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, `products/${productId}`);
+    }
+  };
+
   const handleQuickStockDelta = async (product: Product, delta: number) => {
-    if (!canEdit || product.isStarterOnly) return;
+    if (!canEdit) return;
     const nextStock = Math.max(0, product.stock + delta);
     try {
       await updateDoc(doc(db, 'products', product.id), {
@@ -354,7 +421,6 @@ function StorefrontApp() {
           customNote,
           imageUrl: product.imageUrl,
           maxStock: product.stock,
-          isStarterOnly: product.isStarterOnly,
         },
       ];
     });
@@ -415,6 +481,7 @@ function StorefrontApp() {
               siteConfig={activeSiteConfig}
               editMode={canEdit && editMode}
               onEditSection={handleEditSection}
+              onUpdateMedia={handleUpdateMedia}
               onExploreCatalog={() => handleNavigate('store', 'catalogo')}
               onOpenCustomGuide={() => {
                 const firstCustomizable =
@@ -422,6 +489,8 @@ function StorefrontApp() {
                   products[0];
                 if (firstCustomizable) {
                   setSelectedProduct(firstCustomizable);
+                } else {
+                  handleNavigate('store', 'catalogo');
                 }
               }}
             />
@@ -430,8 +499,12 @@ function StorefrontApp() {
               products={products}
               loading={loadingProducts}
               siteConfig={activeSiteConfig}
+              canEdit={canEdit}
               editMode={canEdit && editMode}
               onEditSection={handleEditSection}
+              onUpdateMedia={handleUpdateMedia}
+              onReorderProducts={handleReorderProducts}
+              onUpdateProductImagePosition={handleUpdateProductImagePosition}
               onEditProduct={(prod) =>
                 setEditingProductModal({ open: true, product: prod })
               }
@@ -519,9 +592,10 @@ function StorefrontApp() {
               <span>{activeSiteConfig.texts.facebookName}</span>
             </a>
             <a
-              href={`${SOCIAL_LINKS.whatsappBaseUrl}?text=${encodeURIComponent(
+              href={buildWhatsAppUrl(
+                activeSiteConfig.texts.whatsappNumber,
                 activeSiteConfig.texts.whatsappGreeting
-              )}`}
+              )}
               target="_blank"
               rel="noopener noreferrer"
               className="inline-flex items-center gap-1.5 hover:text-[var(--sk-primary)] transition-colors"
@@ -567,12 +641,15 @@ function StorefrontApp() {
         onClose={() => setEditingProductModal({ open: false, product: null })}
         product={editingProductModal.product}
         categories={activeSiteConfig.categories}
+        nextDisplayOrder={products.length}
       />
 
       <CartDrawer
         isOpen={isCartOpen}
         onClose={() => setIsCartOpen(false)}
         items={cart}
+        shippingCost={activeSiteConfig.shippingCost}
+        freeShippingThreshold={activeSiteConfig.freeShippingThreshold}
         onUpdateQuantity={handleUpdateCartQuantity}
         onRemoveItem={handleRemoveCartItem}
         onProceedToCheckout={() => {
@@ -586,6 +663,10 @@ function StorefrontApp() {
         onClose={() => setIsCheckoutOpen(false)}
         items={cart}
         user={user}
+        shippingCost={activeSiteConfig.shippingCost}
+        freeShippingThreshold={activeSiteConfig.freeShippingThreshold}
+        whatsappNumber={activeSiteConfig.texts.whatsappNumber}
+        brandName={activeSiteConfig.brandName}
         onOrderCompleted={() => setCart([])}
         onViewOrders={() => handleNavigate('orders')}
       />

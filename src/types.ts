@@ -7,7 +7,7 @@ export type OrderStatus =
   | 'entregado'
   | 'cancelado';
 
-export type PaymentMethod = 'card' | 'transfer' | 'cod';
+export type PaymentMethod = 'card' | 'transfer' | 'cod' | 'mercadopago';
 export type PaymentStatus = 'paid' | 'pending';
 
 export type AdminRole = 'superadmin' | 'admin';
@@ -39,8 +39,12 @@ export interface SiteTheme {
 export interface SiteMediaConfig {
   bannerUrl: string;
   bannerHeight: BannerHeightOption;
+  bannerCustomHeight: number; // 0 = preset height, >0 = custom px dragged in edit mode
+  bannerPosX: number; // 0..100%
+  bannerPosY: number; // 0..100%
   bannerFit: BannerFitOption;
   productAspect: ProductAspectOption;
+  productPhotoHeight: number; // 0 = preset aspect, >0 = custom px dragged in edit mode
   gridColumns: GridColumnsOption;
   socialImageHeight: SocialHeightOption;
 }
@@ -72,6 +76,7 @@ export interface SiteTexts {
   instagramUrl: string;
   facebookName: string;
   facebookUrl: string;
+  whatsappNumber: string;
   whatsappGreeting: string;
   footerSubtitle: string;
 }
@@ -83,6 +88,8 @@ export interface SiteConfig {
   media: SiteMediaConfig;
   texts: SiteTexts;
   categories: string[];
+  shippingCost: number;
+  freeShippingThreshold: number;
   updatedBy?: string;
   updatedAt?: unknown;
 }
@@ -123,9 +130,11 @@ export interface Product {
   featured: boolean;
   active: boolean;
   salesCount: number;
+  displayOrder?: number;
+  imagePosX?: number;
+  imagePosY?: number;
   createdAt?: unknown;
   updatedAt?: unknown;
-  isStarterOnly?: boolean;
 }
 
 export interface CartItem {
@@ -140,7 +149,6 @@ export interface CartItem {
   customNote: string;
   imageUrl: string;
   maxStock: number;
-  isStarterOnly?: boolean;
 }
 
 export interface OrderItem {
@@ -190,6 +198,15 @@ export interface Customer {
   lastOrderAt?: unknown;
   createdAt?: unknown;
   updatedAt?: unknown;
+}
+
+export interface MercadoPagoStatus {
+  configured: boolean;
+  connected: boolean;
+  sellerId?: string;
+  nickname?: string;
+  callbackUrl: string;
+  expiresAt?: number;
 }
 
 export type AppView = 'store' | 'orders' | 'admin';

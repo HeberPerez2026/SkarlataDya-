@@ -7,18 +7,19 @@ interface CartDrawerProps {
   isOpen: boolean;
   onClose: () => void;
   items: CartItem[];
+  shippingCost: number;
+  freeShippingThreshold: number;
   onUpdateQuantity: (cartKey: string, delta: number) => void;
   onRemoveItem: (cartKey: string) => void;
   onProceedToCheckout: () => void;
 }
 
-const FREE_SHIPPING_THRESHOLD = 45000;
-const FLAT_SHIPPING_COST = 4500;
-
 export function CartDrawer({
   isOpen,
   onClose,
   items,
+  shippingCost: configuredShippingCost,
+  freeShippingThreshold,
   onUpdateQuantity,
   onRemoveItem,
   onProceedToCheckout,
@@ -29,11 +30,19 @@ export function CartDrawer({
     (sum, item) => sum + item.unitPrice * item.quantity,
     0
   );
-  const qualifiesFreeShipping = subtotal >= FREE_SHIPPING_THRESHOLD || subtotal === 0;
-  const shippingCost = qualifiesFreeShipping ? 0 : FLAT_SHIPPING_COST;
+  const hasFreeThreshold = freeShippingThreshold > 0;
+  const qualifiesFreeShipping =
+    subtotal === 0 ||
+    configuredShippingCost <= 0 ||
+    (hasFreeThreshold && subtotal >= freeShippingThreshold);
+  const shippingCost = qualifiesFreeShipping ? 0 : configuredShippingCost;
   const total = subtotal + shippingCost;
-  const remainingForFreeShipping = Math.max(0, FREE_SHIPPING_THRESHOLD - subtotal);
-  const progressPct = Math.min(100, (subtotal / FREE_SHIPPING_THRESHOLD) * 100);
+  const remainingForFreeShipping = hasFreeThreshold
+    ? Math.max(0, freeShippingThreshold - subtotal)
+    : 0;
+  const progressPct = hasFreeThreshold
+    ? Math.min(100, (subtotal / freeShippingThreshold) * 100)
+    : 100;
 
   return (
     <div
@@ -68,11 +77,23 @@ export function CartDrawer({
           </button>
         </div>
 
-        {/* Free Shipping Indicator */}
+        {/* Dynamic Shipping Indicator */}
         {items.length > 0 && (
           <div className="px-5 py-3 bg-[#FCFAFE] border-b border-[#E7DCF5]">
             <p className="text-xs text-[#1E1B24] mb-2">
-              {qualifiesFreeShipping ? (
+              {configuredShippingCost <= 0 ? (
+                <span>
+                  Tenés <strong>envío gratis</strong> incluido en toda la tienda.
+                </span>
+              ) : !hasFreeThreshold ? (
+                <span>
+                  Costo de envío fijo:{' '}
+                  <strong className="font-mono tabular-nums">
+                    {formatCurrency(configuredShippingCost)}
+                  </strong>
+                  .
+                </span>
+              ) : qualifiesFreeShipping ? (
                 <span>
                   Tenés <strong>envío bonificado</strong> incluido en este pedido.
                 </span>
@@ -86,12 +107,14 @@ export function CartDrawer({
                 </span>
               )}
             </p>
-            <div className="h-1.5 w-full bg-[#EAE1F4] rounded-full overflow-hidden">
-              <div
-                className="h-full bg-[var(--sk-primary)] transition-all duration-300"
-                style={{ width: `${progressPct}%` }}
-              />
-            </div>
+            {(configuredShippingCost <= 0 || hasFreeThreshold) && (
+              <div className="h-1.5 w-full bg-[#EAE1F4] rounded-full overflow-hidden">
+                <div
+                  className="h-full bg-[var(--sk-primary)] transition-all duration-300"
+                  style={{ width: `${progressPct}%` }}
+                />
+              </div>
+            )}
           </div>
         )}
 

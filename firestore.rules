@@ -54,6 +54,18 @@ service cloud.firestore {
         id.matches('^[a-zA-Z0-9_\\-]+$');
     }
 
+    function isValidImageUrl(url) {
+      return url is string &&
+        url.size() >= 1 &&
+        url.size() <= 350000 &&
+        (
+          url.matches('^/[^/].*') ||
+          url.matches('^https://.*') ||
+          url.matches('^http://.*') ||
+          url.matches('^data:image/(jpeg|jpg|png|webp|gif);base64,[a-zA-Z0-9+/=]+$')
+        );
+    }
+
     // ------------------------------------------------------------------
     // Entity Validation Blueprints
     // ------------------------------------------------------------------
@@ -66,20 +78,24 @@ service cloud.firestore {
         data.keys().hasOnly([
           'name', 'category', 'description', 'price', 'stock',
           'imageUrl', 'colors', 'customizable', 'featured',
-          'active', 'salesCount', 'createdAt', 'updatedAt'
+          'active', 'salesCount', 'displayOrder', 'imagePosX',
+          'imagePosY', 'createdAt', 'updatedAt'
         ]) &&
         data.name is string && data.name.size() >= 2 && data.name.size() <= 100 &&
         data.category is string && data.category.size() >= 2 && data.category.size() <= 40 &&
         data.description is string && data.description.size() >= 5 && data.description.size() <= 600 &&
         (data.price is int || data.price is float) && data.price > 0 && data.price <= 10000000 &&
         data.stock is int && data.stock >= 0 && data.stock <= 100000 &&
-        data.imageUrl is string && data.imageUrl.size() >= 1 && data.imageUrl.size() <= 500 &&
+        isValidImageUrl(data.imageUrl) &&
         data.colors is list && data.colors.size() >= 1 && data.colors.size() <= 8 &&
         data.colors[0] is string && data.colors[0].size() >= 1 && data.colors[0].size() <= 40 &&
         data.customizable is bool &&
         data.featured is bool &&
         data.active is bool &&
         data.salesCount is int && data.salesCount >= 0 && data.salesCount <= 10000000 &&
+        (!('displayOrder' in data) || (data.displayOrder is int && data.displayOrder >= 0 && data.displayOrder <= 100000)) &&
+        (!('imagePosX' in data) || ((data.imagePosX is int || data.imagePosX is float) && data.imagePosX >= 0 && data.imagePosX <= 100)) &&
+        (!('imagePosY' in data) || ((data.imagePosY is int || data.imagePosY is float) && data.imagePosY >= 0 && data.imagePosY <= 100)) &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
     }
@@ -112,7 +128,7 @@ service cloud.firestore {
         (data.subtotal is int || data.subtotal is float) && data.subtotal > 0 && data.subtotal <= 50000000 &&
         (data.shippingCost is int || data.shippingCost is float) && data.shippingCost >= 0 && data.shippingCost <= 1000000 &&
         (data.total is int || data.total is float) && data.total > 0 && data.total <= 51000000 &&
-        data.paymentMethod in ['card', 'transfer', 'cod'] &&
+        data.paymentMethod in ['card', 'transfer', 'cod', 'mercadopago'] &&
         data.paymentStatus in ['paid', 'pending'] &&
         data.paymentLast4 is string && data.paymentLast4.size() <= 4 &&
         data.paymentReference is string && data.paymentReference.size() >= 3 && data.paymentReference.size() <= 64 &&
@@ -186,15 +202,18 @@ service cloud.firestore {
         ]) &&
         data.keys().hasOnly([
           'brandName', 'displayFont', 'theme', 'media',
-          'texts', 'categories', 'updatedBy', 'updatedAt'
+          'texts', 'categories', 'shippingCost', 'freeShippingThreshold',
+          'updatedBy', 'updatedAt'
         ]) &&
         data.brandName is string && data.brandName.size() >= 1 && data.brandName.size() <= 80 &&
         data.displayFont in ['Caveat', 'Cormorant Garamond', 'Plus Jakarta Sans'] &&
         data.theme is map && data.theme.size() <= 16 &&
-        data.media is map && data.media.size() <= 12 &&
-        data.texts is map && data.texts.size() <= 40 &&
+        data.media is map && data.media.size() <= 20 &&
+        data.texts is map && data.texts.size() <= 45 &&
         data.categories is list && data.categories.size() >= 1 && data.categories.size() <= 20 &&
         data.categories[0] is string && data.categories[0].size() >= 2 && data.categories[0].size() <= 40 &&
+        (!('shippingCost' in data) || ((data.shippingCost is int || data.shippingCost is float) && data.shippingCost >= 0 && data.shippingCost <= 1000000)) &&
+        (!('freeShippingThreshold' in data) || ((data.freeShippingThreshold is int || data.freeShippingThreshold is float) && data.freeShippingThreshold >= 0 && data.freeShippingThreshold <= 50000000)) &&
         isValidId(data.updatedBy) &&
         data.updatedAt is timestamp;
     }
@@ -259,6 +278,12 @@ service cloud.firestore {
             existing().status == 'pendiente' &&
             incoming().status == 'cancelado' &&
             incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+          ) || (
+            existing().userId == request.auth.uid &&
+            existing().paymentMethod == 'mercadopago' &&
+            existing().paymentStatus == 'pending' &&
+            incoming().paymentStatus == 'paid' &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['paymentStatus', 'paymentReference', 'updatedAt'])
           )
         );
 
@@ -319,7 +344,6 @@ service cloud.firestore {
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time && (
           isSuperAdmin() || (
-            // Invited admin claiming their seat using an active Superadmin invite
             adminId == request.auth.uid &&
             incoming().email == request.auth.token.email &&
             incoming().active == true &&
@@ -367,7 +391,7 @@ service cloud.firestore {
       allow delete: if isValidId(inviteId) && isSuperAdmin();
     }
 
-    // Live Storefront Configuration (Theme, Texts, Media Sizes, Categories)
+    // Live Storefront Configuration (Theme, Texts, Media Sizes, Shipping, Categories)
     match /site_config/{configId} {
       allow get: if isValidId(configId) && configId == 'main';
       allow list: if false;

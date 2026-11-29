@@ -5,10 +5,13 @@ import {
   CreditCard,
   Landmark,
   Banknote,
+  Wallet,
   CheckCircle2,
   Copy,
   Check,
   MessageCircle,
+  ExternalLink,
+  RefreshCw,
 } from 'lucide-react';
 import { User } from 'firebase/auth';
 import {
@@ -17,6 +20,7 @@ import {
   getDoc,
   increment,
   serverTimestamp,
+  updateDoc,
   writeBatch,
 } from 'firebase/firestore';
 import {
@@ -25,20 +29,21 @@ import {
   OperationType,
   signInWithGoogle,
 } from '../firebase';
-import { CartItem, PaymentMethod } from '../types';
-import { formatCurrency, SOCIAL_LINKS } from '../data/starterCatalog';
+import { CartItem, MercadoPagoStatus, PaymentMethod } from '../types';
+import { formatCurrency, buildWhatsAppUrl } from '../data/starterCatalog';
 
 interface CheckoutModalProps {
   isOpen: boolean;
   onClose: () => void;
   items: CartItem[];
   user: User | null;
+  shippingCost: number;
+  freeShippingThreshold: number;
+  whatsappNumber: string;
+  brandName: string;
   onOrderCompleted: () => void;
   onViewOrders: () => void;
 }
-
-const FREE_SHIPPING_THRESHOLD = 45000;
-const FLAT_SHIPPING_COST = 4500;
 
 function isValidLuhn(digits: string): boolean {
   const clean = digits.replace(/\D/g, '');
@@ -75,6 +80,10 @@ export function CheckoutModal({
   onClose,
   items,
   user,
+  shippingCost: configuredShippingCost,
+  freeShippingThreshold,
+  whatsappNumber,
+  brandName,
   onOrderCompleted,
   onViewOrders,
 }: CheckoutModalProps) {
@@ -84,7 +93,9 @@ export function CheckoutModal({
   const [shippingCity, setShippingCity] = useState('');
   const [shippingAddress, setShippingAddress] = useState('');
 
-  const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('card');
+  const [paymentMethod, setPaymentMethod] =
+    useState<PaymentMethod>('mercadopago');
+  const [mpStatus, setMpStatus] = useState<MercadoPagoStatus | null>(null);
   const [cardNumber, setCardNumber] = useState('');
   const [cardExpiry, setCardExpiry] = useState('');
   const [cardCvv, setCardCvv] = useState('');
@@ -94,6 +105,15 @@ export function CheckoutModal({
 
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
+  const [pendingMpOrder, setPendingMpOrder] = useState<{
+    orderId: string;
+    orderNumber: string;
+    total: number;
+    initPoint: string;
+    checking: boolean;
+    statusMessage: string;
+  } | null>(null);
+
   const [confirmedOrder, setConfirmedOrder] = useState<{
     orderNumber: string;
     total: number;
@@ -105,6 +125,18 @@ export function CheckoutModal({
       setErrorMsg('');
       return;
     }
+
+    fetch('/api/mercadopago/status')
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: MercadoPagoStatus | null) => {
+        if (data) {
+          setMpStatus(data);
+        }
+      })
+      .catch(() => {
+        // Non-fatal if offline
+      });
+
     if (user) {
       setCustomerName((prev) => prev || user.displayName || '');
       setCustomerEmail((prev) => prev || user.email || '');
@@ -126,14 +158,120 @@ export function CheckoutModal({
     }
   }, [isOpen, user]);
 
+  // Listen for Mercado Pago return postMessage from popup
+  const verifyMercadoPagoPayment = async (
+    orderId: string,
+    orderNumber: string,
+    total: number,
+    paymentId = ''
+  ) => {
+    const activeUser = user;
+    if (!activeUser) return;
+    setPendingMpOrder((prev) =>
+      prev
+        ? {
+            ...prev,
+            checking: true,
+            statusMessage: 'Verificando acreditación con Mercado Pago...',
+          }
+        : null
+    );
+    try {
+      const idToken = await activeUser.getIdToken();
+      const resp = await fetch(
+        `/api/mercadopago/check-payment?orderId=${encodeURIComponent(
+          orderId
+        )}&paymentId=${encodeURIComponent(paymentId)}`,
+        {
+          headers: { Authorization: `Bearer ${idToken}` },
+        }
+      );
+      if (!resp.ok) {
+        throw new Error('No se pudo consultar el estado del pago');
+      }
+      const result = (await resp.json()) as {
+        approved: boolean;
+        status: string;
+        paymentId: string;
+      };
+
+      if (result.approved) {
+        await updateDoc(doc(db, 'orders', orderId), {
+          paymentStatus: 'paid',
+          paymentReference: `MP-${result.paymentId || paymentId || 'OK'}`.slice(
+            0,
+            64
+          ),
+          updatedAt: serverTimestamp(),
+        });
+        setPendingMpOrder(null);
+        setConfirmedOrder({
+          orderNumber,
+          total,
+          paymentMethod: 'mercadopago',
+        });
+        onOrderCompleted();
+      } else {
+        setPendingMpOrder((prev) =>
+          prev
+            ? {
+                ...prev,
+                checking: false,
+                statusMessage:
+                  result.status === 'rejected'
+                    ? 'El pago fue rechazado. Podés intentar nuevamente desde el botón de Mercado Pago.'
+                    : 'El pago aún figura pendiente en Mercado Pago. Si ya lo completaste, tocá "Verificar pago" en unos segundos.',
+              }
+            : null
+        );
+      }
+    } catch {
+      setPendingMpOrder((prev) =>
+        prev
+          ? {
+              ...prev,
+              checking: false,
+              statusMessage:
+                'No pudimos verificar ahora. Podés volver a consultar en segundos o ver tu pedido en Mis Pedidos.',
+            }
+          : null
+      );
+    }
+  };
+
+  useEffect(() => {
+    if (!pendingMpOrder) return;
+
+    const onMessage = (ev: MessageEvent) => {
+      if (
+        ev.data &&
+        ev.data.type === 'MP_PAYMENT_RESULT' &&
+        ev.data.orderId === pendingMpOrder.orderId
+      ) {
+        verifyMercadoPagoPayment(
+          pendingMpOrder.orderId,
+          pendingMpOrder.orderNumber,
+          pendingMpOrder.total,
+          typeof ev.data.paymentId === 'string' ? ev.data.paymentId : ''
+        );
+      }
+    };
+
+    window.addEventListener('message', onMessage);
+    return () => window.removeEventListener('message', onMessage);
+  }, [pendingMpOrder, user]);
+
   if (!isOpen) return null;
 
   const subtotal = items.reduce(
     (sum, item) => sum + item.unitPrice * item.quantity,
     0
   );
-  const shippingCost =
-    subtotal >= FREE_SHIPPING_THRESHOLD || subtotal === 0 ? 0 : FLAT_SHIPPING_COST;
+  const qualifiesFree =
+    subtotal === 0 ||
+    configuredShippingCost <= 0 ||
+    (freeShippingThreshold > 0 && subtotal >= freeShippingThreshold);
+  const shippingCost = qualifiesFree ? 0 : configuredShippingCost;
   const total = subtotal + shippingCost;
 
   const handleCopyAlias = async () => {
@@ -172,6 +310,13 @@ export function CheckoutModal({
       return;
     }
 
+    if (paymentMethod === 'mercadopago' && !mpStatus?.connected) {
+      setErrorMsg(
+        'La tienda todavía no vinculó su cuenta de Mercado Pago. Elegí otro medio de pago o avisá al administrador.'
+      );
+      return;
+    }
+
     let paymentLast4 = '';
     let paymentReference = '';
     let paymentStatus: 'paid' | 'pending' = 'paid';
@@ -186,7 +331,10 @@ export function CheckoutModal({
         setErrorMsg('Ingresá una fecha de vencimiento válida (MM/AA).');
         return;
       }
-      if (cardCvv.replace(/\D/g, '').length < 3 || cardHolder.trim().length < 3) {
+      if (
+        cardCvv.replace(/\D/g, '').length < 3 ||
+        cardHolder.trim().length < 3
+      ) {
         setErrorMsg('Completá el nombre del titular y código de seguridad.');
         return;
       }
@@ -195,12 +343,18 @@ export function CheckoutModal({
       paymentStatus = 'paid';
     } else if (paymentMethod === 'transfer') {
       if (transferRef.trim().length < 3) {
-        setErrorMsg('Ingresá el número de comprobante o referencia de transferencia.');
+        setErrorMsg(
+          'Ingresá el número de comprobante o referencia de transferencia.'
+        );
         return;
       }
       paymentLast4 = '';
       paymentReference = transferRef.trim().slice(0, 64);
       paymentStatus = 'paid';
+    } else if (paymentMethod === 'mercadopago') {
+      paymentLast4 = '';
+      paymentReference = 'MP-PENDIENTE';
+      paymentStatus = 'pending';
     } else {
       paymentLast4 = '';
       paymentReference = `COD-${Date.now().toString(36).toUpperCase()}`;
@@ -217,7 +371,9 @@ export function CheckoutModal({
       }
 
       if (!activeUser || !activeUser.emailVerified) {
-        setErrorMsg('Necesitamos verificar tu cuenta de Google para proteger el pedido.');
+        setErrorMsg(
+          'Necesitamos verificar tu cuenta de Google para proteger el pedido.'
+        );
         setSubmitting(false);
         return;
       }
@@ -249,7 +405,10 @@ export function CheckoutModal({
           selectedColor: item.selectedColor.slice(0, 40),
           customText: item.customText.slice(0, 24),
           customNote: item.customNote.slice(0, 180),
-          imageUrl: item.imageUrl.slice(0, 500),
+          imageUrl:
+            items.length > 6 && item.imageUrl.startsWith('data:')
+              ? ''
+              : item.imageUrl.slice(0, 80000),
         })),
         subtotal,
         shippingCost,
@@ -294,25 +453,83 @@ export function CheckoutModal({
 
       // Decrement inventory for live Firestore products
       for (const item of items) {
-        if (!item.isStarterOnly) {
-          const prodRef = doc(db, 'products', item.productId);
-          const prodSnap = await getDoc(prodRef);
-          if (prodSnap.exists()) {
-            const currentStock = Number(prodSnap.data().stock || 0);
-            const currentSales = Number(prodSnap.data().salesCount || 0);
-            const nextStock = Math.max(0, currentStock - item.quantity);
-            if (nextStock < currentStock) {
-              batch.update(prodRef, {
-                stock: nextStock,
-                salesCount: currentSales + item.quantity,
-                updatedAt: serverTimestamp(),
-              });
-            }
+        const prodRef = doc(db, 'products', item.productId);
+        const prodSnap = await getDoc(prodRef);
+        if (prodSnap.exists()) {
+          const currentStock = Number(prodSnap.data().stock || 0);
+          const currentSales = Number(prodSnap.data().salesCount || 0);
+          const nextStock = Math.max(0, currentStock - item.quantity);
+          if (nextStock < currentStock) {
+            batch.update(prodRef, {
+              stock: nextStock,
+              salesCount: currentSales + item.quantity,
+              updatedAt: serverTimestamp(),
+            });
           }
         }
       }
 
       await batch.commit();
+
+      if (paymentMethod === 'mercadopago') {
+        const idToken = await activeUser.getIdToken();
+        const prefResp = await fetch('/api/mercadopago/create-preference', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${idToken}`,
+          },
+          body: JSON.stringify({
+            orderId: orderRef.id,
+            orderNumber,
+            items: items.map((i) => ({
+              title: i.productName,
+              quantity: i.quantity,
+              unitPrice: i.unitPrice,
+            })),
+            shippingCost,
+            payer: {
+              name: cleanName,
+              email: cleanEmail,
+            },
+          }),
+        });
+
+        const prefData = (await prefResp.json()) as {
+          initPoint?: string;
+          error?: string;
+        };
+
+        if (!prefResp.ok || !prefData.initPoint) {
+          setErrorMsg(
+            prefData.error ||
+              'El pedido se creó, pero no pudimos iniciar Mercado Pago. Podés revisarlo en Mis Pedidos.'
+          );
+          onOrderCompleted();
+          setSubmitting(false);
+          return;
+        }
+
+        // Open Mercado Pago Checkout Pro directly in popup window
+        const popup = window.open(
+          prefData.initPoint,
+          'mp_checkout',
+          'width=640,height=760'
+        );
+
+        setPendingMpOrder({
+          orderId: orderRef.id,
+          orderNumber,
+          total,
+          initPoint: prefData.initPoint,
+          checking: false,
+          statusMessage: popup
+            ? 'Completá el pago en la ventana emergente de Mercado Pago. Al finalizar volverás automáticamente aquí.'
+            : 'Tu navegador bloqueó la ventana emergente. Tocá "Abrir Mercado Pago" debajo para pagar.',
+        });
+        setSubmitting(false);
+        return;
+      }
 
       // Clear sensitive card state immediately
       setCardNumber('');
@@ -328,7 +545,9 @@ export function CheckoutModal({
       onOrderCompleted();
     } catch (err) {
       if (err instanceof Error && err.message.includes('popup-closed-by-user')) {
-        setErrorMsg('Cerraste el inicio de sesión de Google antes de confirmar.');
+        setErrorMsg(
+          'Cerraste el inicio de sesión de Google antes de confirmar.'
+        );
       } else {
         try {
           handleFirestoreError(err, OperationType.WRITE, 'orders');
@@ -347,6 +566,7 @@ export function CheckoutModal({
 
   const handleCloseAfterConfirm = () => {
     setConfirmedOrder(null);
+    setPendingMpOrder(null);
     onClose();
   };
 
@@ -356,7 +576,9 @@ export function CheckoutModal({
       role="dialog"
       aria-modal="true"
       aria-label="Pasarela de pago segura"
-      onClick={confirmedOrder ? handleCloseAfterConfirm : onClose}
+      onClick={
+        confirmedOrder || pendingMpOrder ? handleCloseAfterConfirm : onClose
+      }
     >
       <div
         className="w-full md:max-w-2xl max-h-[94vh] bg-white rounded-t-3xl md:rounded-2xl border border-[#E7DCF5] overflow-hidden flex flex-col"
@@ -367,12 +589,18 @@ export function CheckoutModal({
           <div className="flex items-center gap-2">
             <Lock className="w-4 h-4 text-[#7852B2]" />
             <h2 className="font-display text-2xl font-semibold text-[#1E1B24]">
-              {confirmedOrder ? 'Pedido confirmado' : 'Pasarela de Pago Segura'}
+              {confirmedOrder
+                ? 'Pedido confirmado'
+                : pendingMpOrder
+                  ? 'Pago con Mercado Pago'
+                  : 'Pasarela de Pago Segura'}
             </h2>
           </div>
           <button
             type="button"
-            onClick={confirmedOrder ? handleCloseAfterConfirm : onClose}
+            onClick={
+              confirmedOrder || pendingMpOrder ? handleCloseAfterConfirm : onClose
+            }
             aria-label="Cerrar pasarela de pago"
             className="w-10 h-10 flex items-center justify-center rounded-xl text-[#5A506B] hover:bg-[#F4EFFB] transition-colors cursor-pointer"
           >
@@ -388,7 +616,7 @@ export function CheckoutModal({
 
             <div>
               <p className="text-xs uppercase tracking-wider text-[#5A506B] mb-1">
-                Orden registrada en Skarlata DyA
+                Orden registrada en {brandName}
               </p>
               <h3 className="font-display text-3xl font-semibold text-[#1E1B24]">
                 Pedido #{confirmedOrder.orderNumber}
@@ -415,9 +643,10 @@ export function CheckoutModal({
               </button>
 
               <a
-                href={`${SOCIAL_LINKS.whatsappBaseUrl}?text=${encodeURIComponent(
-                  `Hola Skarlata DyA! Acabo de confirmar mi pedido #${confirmedOrder.orderNumber} por ${formatCurrency(confirmedOrder.total)}.`
-                )}`}
+                href={buildWhatsAppUrl(
+                  whatsappNumber,
+                  `Hola ${brandName}! Acabo de confirmar mi pedido #${confirmedOrder.orderNumber} por ${formatCurrency(confirmedOrder.total)}.`
+                )}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="inline-flex items-center justify-center gap-2 px-5 py-3 min-h-[46px] bg-[#FCFAFE] hover:bg-[#F4EFFB] border border-[#E7DCF5] text-[#1E1B24] text-sm font-medium rounded-xl transition-colors"
@@ -425,6 +654,70 @@ export function CheckoutModal({
                 <MessageCircle className="w-4 h-4 text-[#7852B2]" />
                 <span>Avisar por WhatsApp</span>
               </a>
+            </div>
+          </div>
+        ) : pendingMpOrder ? (
+          <div className="p-6 sm:p-8 text-center overflow-y-auto space-y-5">
+            <div className="w-14 h-14 rounded-2xl bg-[#E8F4FD] text-[#009EE3] flex items-center justify-center mx-auto">
+              <Wallet className="w-7 h-7" />
+            </div>
+
+            <div>
+              <p className="text-xs uppercase tracking-wider text-[#5A506B] mb-1">
+                Pedido #{pendingMpOrder.orderNumber} generado
+              </p>
+              <h3 className="font-display text-3xl font-semibold text-[#1E1B24]">
+                Total: {formatCurrency(pendingMpOrder.total)}
+              </h3>
+              <p className="text-sm text-[#5A506B] mt-2 max-w-md mx-auto leading-relaxed">
+                {pendingMpOrder.statusMessage}
+              </p>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
+              <a
+                href={pendingMpOrder.initPoint}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center justify-center gap-2 px-5 py-3 min-h-[46px] bg-[#009EE3] hover:bg-[#0086C3] text-white text-sm font-medium rounded-xl transition-colors"
+              >
+                <span>Abrir Mercado Pago</span>
+                <ExternalLink className="w-4 h-4" />
+              </a>
+
+              <button
+                type="button"
+                disabled={pendingMpOrder.checking}
+                onClick={() =>
+                  verifyMercadoPagoPayment(
+                    pendingMpOrder.orderId,
+                    pendingMpOrder.orderNumber,
+                    pendingMpOrder.total
+                  )
+                }
+                className="inline-flex items-center justify-center gap-2 px-5 py-3 min-h-[46px] bg-[var(--sk-primary)] hover:bg-[var(--sk-primary-hover)] text-white text-sm font-medium rounded-xl transition-colors cursor-pointer"
+              >
+                <RefreshCw
+                  className={`w-4 h-4 ${
+                    pendingMpOrder.checking ? 'animate-spin' : ''
+                  }`}
+                />
+                <span>
+                  {pendingMpOrder.checking ? 'Verificando...' : 'Verificar pago'}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  onOrderCompleted();
+                  handleCloseAfterConfirm();
+                  onViewOrders();
+                }}
+                className="px-4 py-3 min-h-[46px] bg-[#FCFAFE] border border-[#E7DCF5] text-xs font-medium text-[#5A506B] rounded-xl cursor-pointer"
+              >
+                Ver en Mis Pedidos
+              </button>
             </div>
           </div>
         ) : (
@@ -519,11 +812,23 @@ export function CheckoutModal({
                 2. Método de pago
               </h3>
 
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => setPaymentMethod('mercadopago')}
+                  className={`flex items-center gap-2 px-3 py-3 min-h-[46px] rounded-xl text-xs font-medium border transition-colors cursor-pointer ${
+                    paymentMethod === 'mercadopago'
+                      ? 'bg-[#E8F4FD] border-[#009EE3] text-[#1E1B24]'
+                      : 'bg-white border-[#E7DCF5] text-[#5A506B]'
+                  }`}
+                >
+                  <Wallet className="w-4 h-4 text-[#009EE3] shrink-0" />
+                  <span>Mercado Pago</span>
+                </button>
                 <button
                   type="button"
                   onClick={() => setPaymentMethod('card')}
-                  className={`flex items-center gap-2.5 px-3.5 py-3 min-h-[46px] rounded-xl text-xs font-medium border transition-colors cursor-pointer ${
+                  className={`flex items-center gap-2 px-3 py-3 min-h-[46px] rounded-xl text-xs font-medium border transition-colors cursor-pointer ${
                     paymentMethod === 'card'
                       ? 'bg-[#F4EFFB] border-[#7852B2] text-[#1E1B24]'
                       : 'bg-white border-[#E7DCF5] text-[#5A506B]'
@@ -535,7 +840,7 @@ export function CheckoutModal({
                 <button
                   type="button"
                   onClick={() => setPaymentMethod('transfer')}
-                  className={`flex items-center gap-2.5 px-3.5 py-3 min-h-[46px] rounded-xl text-xs font-medium border transition-colors cursor-pointer ${
+                  className={`flex items-center gap-2 px-3 py-3 min-h-[46px] rounded-xl text-xs font-medium border transition-colors cursor-pointer ${
                     paymentMethod === 'transfer'
                       ? 'bg-[#F4EFFB] border-[#7852B2] text-[#1E1B24]'
                       : 'bg-white border-[#E7DCF5] text-[#5A506B]'
@@ -547,7 +852,7 @@ export function CheckoutModal({
                 <button
                   type="button"
                   onClick={() => setPaymentMethod('cod')}
-                  className={`flex items-center gap-2.5 px-3.5 py-3 min-h-[46px] rounded-xl text-xs font-medium border transition-colors cursor-pointer ${
+                  className={`flex items-center gap-2 px-3 py-3 min-h-[46px] rounded-xl text-xs font-medium border transition-colors cursor-pointer ${
                     paymentMethod === 'cod'
                       ? 'bg-[#F4EFFB] border-[#7852B2] text-[#1E1B24]'
                       : 'bg-white border-[#E7DCF5] text-[#5A506B]'
@@ -557,6 +862,30 @@ export function CheckoutModal({
                   <span>Contra entrega</span>
                 </button>
               </div>
+
+              {paymentMethod === 'mercadopago' && (
+                <div className="p-4 bg-[#F4FAFE] border border-[#CBE6F7] rounded-xl space-y-1.5 text-xs">
+                  {mpStatus?.connected ? (
+                    <>
+                      <p className="font-semibold text-[#1E1B24]">
+                        Cobro automatizado conectado ({mpStatus.nickname || 'Mercado Pago'})
+                      </p>
+                      <p className="text-[#5A506B] leading-relaxed">
+                        Al confirmar, te abrimos Checkout Pro de Mercado Pago para abonar con saldo en cuenta, tarjeta en cuotas o débito de forma automática.
+                      </p>
+                    </>
+                  ) : (
+                    <>
+                      <p className="font-semibold text-[#9A5B13]">
+                        Mercado Pago pendiente de vinculación por la tienda
+                      </p>
+                      <p className="text-[#5A506B] leading-relaxed">
+                        El administrador todavía no conectó la cuenta por OAuth. Podés elegir Tarjeta, Transferencia o Contra entrega para finalizar tu compra ahora.
+                      </p>
+                    </>
+                  )}
+                </div>
+              )}
 
               {paymentMethod === 'card' && (
                 <div className="p-4 bg-[#FCFAFE] border border-[#E7DCF5] rounded-xl space-y-3">
@@ -634,7 +963,9 @@ export function CheckoutModal({
                 <div className="p-4 bg-[#FCFAFE] border border-[#E7DCF5] rounded-xl space-y-3">
                   <div className="flex items-center justify-between gap-3">
                     <div>
-                      <p className="text-xs text-[#5A506B]">Alias bancario / Billetera</p>
+                      <p className="text-xs text-[#5A506B]">
+                        Alias bancario / Billetera
+                      </p>
                       <p className="text-sm font-mono font-semibold text-[#1E1B24]">
                         SKARLATA.DYA.COSTURA
                       </p>
@@ -694,7 +1025,9 @@ export function CheckoutModal({
               <div>
                 <p className="text-xs text-[#5A506B]">
                   {items.reduce((acc, i) => acc + i.quantity, 0)} piezas · Envío{' '}
-                  {shippingCost === 0 ? 'bonificado' : formatCurrency(shippingCost)}
+                  {shippingCost === 0
+                    ? 'bonificado'
+                    : formatCurrency(shippingCost)}
                 </p>
                 <p className="text-xl font-semibold font-mono tabular-nums text-[#1E1B24]">
                   Total: {formatCurrency(total)}
@@ -709,7 +1042,9 @@ export function CheckoutModal({
                 {submitting
                   ? 'Procesando pedido...'
                   : user
-                    ? 'Confirmar y pagar'
+                    ? paymentMethod === 'mercadopago'
+                      ? 'Pagar con Mercado Pago'
+                      : 'Confirmar y pagar'
                     : 'Continuar con Google y confirmar'}
               </button>
             </div>

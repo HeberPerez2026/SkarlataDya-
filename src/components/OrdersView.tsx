@@ -219,12 +219,19 @@ export function OrdersView({
                 <div className="pt-3 border-t border-[#F0EAF7] flex flex-wrap items-center justify-between gap-3 text-xs text-[#5A506B]">
                   <span>
                     Pago:{' '}
-                    {order.paymentMethod === 'card'
-                      ? `Tarjeta •••• ${order.paymentLast4}`
-                      : order.paymentMethod === 'transfer'
-                        ? `Transferencia (${order.paymentReference})`
-                        : 'Contra entrega'}{' '}
-                    · {order.paymentStatus === 'paid' ? 'Acreditado' : 'A cobrar en entrega'}
+                    {order.paymentMethod === 'mercadopago'
+                      ? `Mercado Pago (${order.paymentReference})`
+                      : order.paymentMethod === 'card'
+                        ? `Tarjeta •••• ${order.paymentLast4}`
+                        : order.paymentMethod === 'transfer'
+                          ? `Transferencia (${order.paymentReference})`
+                          : 'Contra entrega'}{' '}
+                    ·{' '}
+                    {order.paymentStatus === 'paid'
+                      ? 'Acreditado'
+                      : order.paymentMethod === 'mercadopago'
+                        ? 'Pendiente de acreditación'
+                        : 'A cobrar en entrega'}
                   </span>
 
                   {order.status === 'pendiente' && (

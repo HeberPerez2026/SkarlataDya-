@@ -27,11 +27,15 @@ import {
   Search,
   Check,
   MessageCircle,
-  Sparkles,
   Palette,
   UserPlus,
   ShieldCheck,
   Eye,
+  Wallet,
+  Copy,
+  Link2Off,
+  ExternalLink,
+  Truck,
 } from 'lucide-react';
 import {
   db,
@@ -46,17 +50,14 @@ import {
   AdminTab,
   AdminUserRecord,
   Customer,
+  MercadoPagoStatus,
   Order,
   OrderStatus,
   Product,
   SiteConfig,
   UserRole,
 } from '../types';
-import {
-  formatCurrency,
-  SOCIAL_LINKS,
-  STARTER_PRODUCTS,
-} from '../data/starterCatalog';
+import { formatCurrency, buildWhatsAppUrl } from '../data/starterCatalog';
 import { SafeImage } from './SafeImage';
 import {
   EditorSectionTab,
@@ -133,7 +134,14 @@ export function AdminDashboard({
   const [customerSearch, setCustomerSearch] = useState('');
   const [expandedOrderId, setExpandedOrderId] = useState<string | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
-  const [seeding, setSeeding] = useState(false);
+  const [confirmClearProducts, setConfirmClearProducts] = useState(false);
+  const [clearingProducts, setClearingProducts] = useState(false);
+
+  // Mercado Pago OAuth state
+  const [mpStatus, setMpStatus] = useState<MercadoPagoStatus | null>(null);
+  const [mpLoading, setMpLoading] = useState(false);
+  const [mpFeedback, setMpFeedback] = useState('');
+  const [copiedCallback, setCopiedCallback] = useState(false);
 
   // CRM Notes state
   const [editingNoteUid, setEditingNoteUid] = useState<string | null>(null);
@@ -250,42 +258,108 @@ export function AdminDashboard({
     };
   }, [isSuperAdmin]);
 
-  const handleSeedStarterProducts = async () => {
-    setSeeding(true);
+  const refreshMpStatus = async () => {
     try {
-      const batch = writeBatch(db);
-      for (const item of STARTER_PRODUCTS) {
-        const ref = doc(db, 'products', item.id);
-        batch.set(ref, {
-          name: item.name,
-          category: item.category,
-          description: item.description,
-          price: item.price,
-          stock: item.stock,
-          imageUrl: item.imageUrl,
-          colors: item.colors,
-          customizable: item.customizable,
-          featured: item.featured,
-          active: item.active,
-          salesCount: item.salesCount,
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
-        });
+      const resp = await fetch('/api/mercadopago/status');
+      if (resp.ok) {
+        const data = (await resp.json()) as MercadoPagoStatus;
+        setMpStatus(data);
       }
-      await batch.commit();
-    } catch (err) {
-      handleFirestoreError(err, OperationType.WRITE, 'products');
-    } finally {
-      setSeeding(false);
+    } catch {
+      // Ignore transient network errors
     }
   };
 
-  // Auto-seed starter catalog into Firestore when admin opens dashboard with 0 products
   useEffect(() => {
-    if (isAdminAuthorized && !loadingData && products.length === 0 && !seeding) {
-      handleSeedStarterProducts();
+    if (!isAdminAuthorized) return;
+    refreshMpStatus();
+
+    const onMessage = (ev: MessageEvent) => {
+      if (ev.data?.type === 'MP_OAUTH_SUCCESS') {
+        setMpFeedback(
+          `Cuenta conectada: ${ev.data.nickname || ev.data.sellerId || 'Mercado Pago'}`
+        );
+        refreshMpStatus();
+      } else if (ev.data?.type === 'MP_OAUTH_ERROR') {
+        setMpFeedback(ev.data.error || 'No se pudo completar la autorización.');
+      }
+    };
+    window.addEventListener('message', onMessage);
+    return () => window.removeEventListener('message', onMessage);
+  }, [isAdminAuthorized]);
+
+  const handleConnectMercadoPago = async () => {
+    if (!user) return;
+    setMpLoading(true);
+    setMpFeedback('');
+    try {
+      const idToken = await user.getIdToken();
+      const resp = await fetch('/api/mercadopago/oauth/url', {
+        headers: { Authorization: `Bearer ${idToken}` },
+      });
+      const data = (await resp.json()) as { url?: string; error?: string };
+      if (!resp.ok || !data.url) {
+        setMpFeedback(
+          data.error ||
+            'Configurá MERCADOPAGO_CLIENT_ID y MERCADOPAGO_CLIENT_SECRET en Secrets.'
+        );
+        return;
+      }
+      // Open Mercado Pago authorization URL directly in popup window
+      const popup = window.open(
+        data.url,
+        'mp_oauth',
+        'width=600,height=720'
+      );
+      if (!popup) {
+        setMpFeedback(
+          'Tu navegador bloqueó la ventana emergente. Habilitá las ventanas emergentes para conectar Mercado Pago.'
+        );
+      }
+    } catch {
+      setMpFeedback('Error al iniciar conexión OAuth con Mercado Pago.');
+    } finally {
+      setMpLoading(false);
     }
-  }, [isAdminAuthorized, loadingData, products.length]);
+  };
+
+  const handleDisconnectMercadoPago = async () => {
+    if (!user) return;
+    setMpLoading(true);
+    setMpFeedback('');
+    try {
+      const idToken = await user.getIdToken();
+      const resp = await fetch('/api/mercadopago/oauth/disconnect', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${idToken}` },
+      });
+      if (resp.ok) {
+        setMpFeedback('Cuenta de Mercado Pago desvinculada.');
+        await refreshMpStatus();
+      }
+    } catch {
+      setMpFeedback('No se pudo desvincular la cuenta.');
+    } finally {
+      setMpLoading(false);
+    }
+  };
+
+  const handleClearAllProducts = async () => {
+    if (products.length === 0) return;
+    setClearingProducts(true);
+    try {
+      const batch = writeBatch(db);
+      for (const p of products) {
+        batch.delete(doc(db, 'products', p.id));
+      }
+      await batch.commit();
+      setConfirmClearProducts(false);
+    } catch (err) {
+      handleFirestoreError(err, OperationType.DELETE, 'products');
+    } finally {
+      setClearingProducts(false);
+    }
+  };
 
   // Analytics Computations
   const analytics = useMemo(() => {
@@ -324,6 +398,8 @@ export function AdminDashboard({
     );
 
     const paymentBreakdown = {
+      mercadopago: validOrders.filter((o) => o.paymentMethod === 'mercadopago')
+        .length,
       card: validOrders.filter((o) => o.paymentMethod === 'card').length,
       transfer: validOrders.filter((o) => o.paymentMethod === 'transfer')
         .length,
@@ -907,7 +983,13 @@ export function AdminDashboard({
               })}
             </div>
 
-            <div className="mt-6 pt-5 border-t border-[var(--sk-border)] grid grid-cols-3 gap-4 text-center">
+            <div className="mt-6 pt-5 border-t border-[var(--sk-border)] grid grid-cols-2 sm:grid-cols-4 gap-4 text-center">
+              <div>
+                <p className="text-xs text-[var(--sk-muted)]">Mercado Pago</p>
+                <p className="text-lg font-mono tabular-nums font-semibold text-[#009EE3]">
+                  {analytics.paymentBreakdown.mercadopago}
+                </p>
+              </div>
               <div>
                 <p className="text-xs text-[var(--sk-muted)]">Tarjeta</p>
                 <p className="text-lg font-mono tabular-nums font-semibold text-[var(--sk-text)]">
@@ -933,63 +1015,203 @@ export function AdminDashboard({
             <h2 className="text-base font-semibold text-[var(--sk-text)] mb-4">
               Piezas más elegidas
             </h2>
-            <div className="divide-y divide-[var(--sk-border)]">
-              {analytics.topProducts.map((prod) => (
-                <div
-                  key={prod.id}
-                  className="py-3 flex items-center justify-between gap-3"
-                >
-                  <div className="min-w-0">
-                    <p className="text-sm font-medium text-[var(--sk-text)] truncate">
-                      {prod.name}
-                    </p>
-                    <p className="text-xs text-[var(--sk-muted)] tabular-nums">
-                      {prod.salesCount} vendidas · Stock: {prod.stock}
-                    </p>
+            {analytics.topProducts.length === 0 ? (
+              <p className="text-xs text-[var(--sk-muted)] py-6 text-center">
+                Todavía no hay productos cargados en el catálogo.
+              </p>
+            ) : (
+              <div className="divide-y divide-[var(--sk-border)]">
+                {analytics.topProducts.map((prod) => (
+                  <div
+                    key={prod.id}
+                    className="py-3 flex items-center justify-between gap-3"
+                  >
+                    <div className="min-w-0">
+                      <p className="text-sm font-medium text-[var(--sk-text)] truncate">
+                        {prod.name}
+                      </p>
+                      <p className="text-xs text-[var(--sk-muted)] tabular-nums">
+                        {prod.salesCount} vendidas · Stock: {prod.stock}
+                      </p>
+                    </div>
+                    <span className="text-xs font-mono tabular-nums font-semibold text-[var(--sk-primary)] shrink-0">
+                      {formatCurrency(prod.price)}
+                    </span>
                   </div>
-                  <span className="text-xs font-mono tabular-nums font-semibold text-[var(--sk-primary)] shrink-0">
-                    {formatCurrency(prod.price)}
-                  </span>
-                </div>
-              ))}
-            </div>
+                ))}
+              </div>
+            )}
           </div>
         </div>
       )}
 
-      {/* TAB 2: FULL SITE & THEME CMS */}
+      {/* TAB 2: FULL SITE, SHIPPING, WHATSAPP & MERCADO PAGO OAUTH */}
       {activeTab === 'site' && (
-        <div className="bg-[var(--sk-surface)] border border-[var(--sk-border)] rounded-2xl p-5 sm:p-6 space-y-5">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-[var(--sk-border)]">
-            <div>
-              <h2 className="text-lg font-semibold text-[var(--sk-text)]">
-                Editor completo de la tienda
-              </h2>
-              <p className="text-xs text-[var(--sk-muted)]">
-                Modificá textos, colores, tipografía, tamaños de fotos y categorías en tiempo real.
-              </p>
+        <div className="space-y-6">
+          {/* Mercado Pago OAuth & Quick Shipping/WhatsApp Strip */}
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+            <div className="lg:col-span-7 bg-[var(--sk-surface)] border border-[var(--sk-border)] rounded-2xl p-5 space-y-3">
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div className="flex items-start gap-3">
+                  <div className="w-10 h-10 rounded-xl bg-[#E8F4FD] text-[#009EE3] flex items-center justify-center shrink-0">
+                    <Wallet className="w-5 h-5" />
+                  </div>
+                  <div>
+                    <h2 className="text-sm font-semibold text-[var(--sk-text)]">
+                      Mercado Pago OAuth (Cobro automático)
+                    </h2>
+                    <p className="text-xs text-[var(--sk-muted)] mt-0.5">
+                      {mpStatus?.connected
+                        ? `Conectado a ${mpStatus.nickname || 'Mercado Pago'} (ID ${mpStatus.sellerId || '—'})`
+                        : mpStatus?.configured
+                          ? 'Credenciales detectadas. Vinculá tu cuenta de vendedor para automatizar cobros.'
+                          : 'Agregá MERCADOPAGO_CLIENT_ID y MERCADOPAGO_CLIENT_SECRET en Secrets y registrá el Redirect URI.'}
+                    </p>
+                  </div>
+                </div>
+
+                {mpStatus?.connected ? (
+                  <button
+                    type="button"
+                    disabled={mpLoading}
+                    onClick={handleDisconnectMercadoPago}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 min-h-[38px] bg-[#FDF1F4] border border-[#EBC7D3] text-[#9E2A4D] text-xs font-medium rounded-xl cursor-pointer"
+                  >
+                    <Link2Off className="w-3.5 h-3.5" />
+                    <span>Desconectar</span>
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={mpLoading}
+                    onClick={handleConnectMercadoPago}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 min-h-[40px] bg-[#009EE3] hover:bg-[#0086C3] text-white text-xs font-medium rounded-xl transition-colors cursor-pointer"
+                  >
+                    <ExternalLink className="w-3.5 h-3.5" />
+                    <span>
+                      {mpLoading ? 'Conectando...' : 'Conectar con Mercado Pago'}
+                    </span>
+                  </button>
+                )}
+              </div>
+
+              {mpFeedback && (
+                <p className="text-xs font-medium text-[var(--sk-primary)]">
+                  {mpFeedback}
+                </p>
+              )}
+
+              <div className="p-3 bg-[var(--sk-canvas)] border border-[var(--sk-border)] rounded-xl space-y-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] font-medium text-[var(--sk-muted)]">
+                    Redirect URI OAuth para Mercado Pago Developers:
+                  </span>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const url =
+                        mpStatus?.callbackUrl ||
+                        `${window.location.origin}/auth/mercadopago/callback`;
+                      try {
+                        await navigator.clipboard.writeText(url);
+                      } catch {
+                        // Ignore clipboard failures
+                      }
+                      setCopiedCallback(true);
+                      window.setTimeout(() => setCopiedCallback(false), 2000);
+                    }}
+                    className="inline-flex items-center gap-1 text-[11px] font-medium text-[var(--sk-primary)] cursor-pointer"
+                  >
+                    {copiedCallback ? (
+                      <>
+                        <Check className="w-3 h-3" />
+                        <span>Copiada</span>
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="w-3 h-3" />
+                        <span>Copiar URL</span>
+                      </>
+                    )}
+                  </button>
+                </div>
+                <p className="text-[11px] font-mono text-[var(--sk-text)] break-all">
+                  {mpStatus?.callbackUrl ||
+                    `${window.location.origin}/auth/mercadopago/callback`}
+                </p>
+              </div>
             </div>
-            <button
-              type="button"
-              onClick={() => onEnterLiveEditMode(siteEditorTab)}
-              className="inline-flex items-center gap-2 px-4 py-2.5 min-h-[42px] bg-[var(--sk-canvas)] border border-[var(--sk-primary)] text-xs font-semibold text-[var(--sk-primary)] rounded-xl cursor-pointer whitespace-nowrap shrink-0"
-            >
-              <Pencil className="w-3.5 h-3.5" />
-              <span>Ver y editar sobre la tienda</span>
-            </button>
+
+            <div className="lg:col-span-5 bg-[var(--sk-surface)] border border-[var(--sk-border)] rounded-2xl p-5 flex flex-col justify-between gap-3">
+              <div>
+                <div className="flex items-center gap-2 text-[var(--sk-primary)] mb-1">
+                  <Truck className="w-4 h-4" />
+                  <h2 className="text-sm font-semibold text-[var(--sk-text)]">
+                    Envío y WhatsApp directo
+                  </h2>
+                </div>
+                <p className="text-xs text-[var(--sk-muted)] leading-relaxed">
+                  Envío actual:{' '}
+                  <strong className="font-mono text-[var(--sk-text)]">
+                    {draftConfig.shippingCost === 0
+                      ? 'Gratis'
+                      : formatCurrency(draftConfig.shippingCost)}
+                  </strong>
+                  {draftConfig.freeShippingThreshold > 0 &&
+                  draftConfig.shippingCost > 0
+                    ? ` (gratis desde ${formatCurrency(
+                        draftConfig.freeShippingThreshold
+                      )})`
+                    : ''}
+                  <br />
+                  WhatsApp:{' '}
+                  <strong className="font-mono text-[var(--sk-text)]">
+                    {draftConfig.texts.whatsappNumber || 'Sin número cargado'}
+                  </strong>
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSiteEditorTab('shipping')}
+                className="self-start px-4 py-2 min-h-[38px] bg-[var(--sk-canvas)] border border-[var(--sk-primary)] text-xs font-semibold text-[var(--sk-primary)] rounded-xl cursor-pointer"
+              >
+                Editar importe de envío y WhatsApp
+              </button>
+            </div>
           </div>
 
-          <SiteConfigEditorContent
-            draftConfig={draftConfig}
-            onChangeDraft={onChangeDraft}
-            activeTab={siteEditorTab}
-            onTabChange={setSiteEditorTab}
-            onSave={onSaveSiteConfig}
-            onResetDefaults={onResetSiteConfig}
-            saving={savingSiteConfig}
-            isDirty={isSiteDirty}
-            saveFeedback={siteSaveFeedback}
-          />
+          <div className="bg-[var(--sk-surface)] border border-[var(--sk-border)] rounded-2xl p-5 sm:p-6 space-y-5">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-[var(--sk-border)]">
+              <div>
+                <h2 className="text-lg font-semibold text-[var(--sk-text)]">
+                  Editor completo de la tienda
+                </h2>
+                <p className="text-xs text-[var(--sk-muted)]">
+                  Modificá textos, envío, WhatsApp, colores, tipografía, tamaños de fotos y categorías en tiempo real.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => onEnterLiveEditMode(siteEditorTab)}
+                className="inline-flex items-center gap-2 px-4 py-2.5 min-h-[42px] bg-[var(--sk-canvas)] border border-[var(--sk-primary)] text-xs font-semibold text-[var(--sk-primary)] rounded-xl cursor-pointer whitespace-nowrap shrink-0"
+              >
+                <Pencil className="w-3.5 h-3.5" />
+                <span>Ver y editar sobre la tienda</span>
+              </button>
+            </div>
+
+            <SiteConfigEditorContent
+              draftConfig={draftConfig}
+              onChangeDraft={onChangeDraft}
+              activeTab={siteEditorTab}
+              onTabChange={setSiteEditorTab}
+              onSave={onSaveSiteConfig}
+              onResetDefaults={onResetSiteConfig}
+              saving={savingSiteConfig}
+              isDirty={isSiteDirty}
+              saveFeedback={siteSaveFeedback}
+            />
+          </div>
         </div>
       )}
 
@@ -1008,21 +1230,58 @@ export function AdminDashboard({
               />
             </div>
 
-            {products.length === 0 && (
-              <button
-                type="button"
-                disabled={seeding}
-                onClick={handleSeedStarterProducts}
-                className="inline-flex items-center gap-2 px-4 py-2 min-h-[42px] bg-[var(--sk-canvas)] border border-[var(--sk-border)] text-[var(--sk-primary)] text-xs font-medium rounded-xl transition-colors cursor-pointer"
-              >
-                <Sparkles className="w-4 h-4" />
-                <span>
-                  {seeding ? 'Cargando...' : 'Cargar catálogo inicial'}
-                </span>
-              </button>
+            {products.length > 0 && (
+              confirmClearProducts ? (
+                <div className="inline-flex items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={clearingProducts}
+                    onClick={handleClearAllProducts}
+                    className="px-3.5 py-2 min-h-[40px] bg-[#9E2A4D] text-white text-xs font-medium rounded-xl cursor-pointer"
+                  >
+                    {clearingProducts
+                      ? 'Vaciando...'
+                      : `Confirmar vaciar (${products.length})`}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setConfirmClearProducts(false)}
+                    className="px-3 py-2 min-h-[40px] text-xs text-[var(--sk-muted)] cursor-pointer"
+                  >
+                    Cancelar
+                  </button>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setConfirmClearProducts(true)}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 min-h-[40px] bg-[var(--sk-surface)] border border-[var(--sk-border)] text-xs font-medium text-[#9E2A4D] hover:bg-[#FDF1F4] rounded-xl cursor-pointer"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  <span>Vaciar inventario</span>
+                </button>
+              )
             )}
           </div>
 
+          {products.length === 0 ? (
+            <div className="bg-[var(--sk-surface)] border border-[var(--sk-border)] rounded-2xl p-10 text-center space-y-4">
+              <p className="font-display text-2xl font-semibold text-[var(--sk-text)]">
+                Base de datos de productos vacía
+              </p>
+              <p className="text-xs text-[var(--sk-muted)] max-w-md mx-auto">
+                No hay artículos ni datos de muestra cargados. Tocá &ldquo;Nuevo producto&rdquo; para publicar tu primer diseño con foto desde tu dispositivo.
+              </p>
+              <button
+                type="button"
+                onClick={onOpenNewProduct}
+                className="inline-flex items-center gap-2 px-5 py-2.5 min-h-[42px] bg-[var(--sk-primary)] hover:bg-[var(--sk-primary-hover)] text-white text-xs sm:text-sm font-medium rounded-xl cursor-pointer"
+              >
+                <Plus className="w-4 h-4" />
+                <span>Nuevo producto</span>
+              </button>
+            </div>
+          ) : (
           <div className="bg-[var(--sk-surface)] border border-[var(--sk-border)] rounded-2xl overflow-hidden">
             <div className="divide-y divide-[var(--sk-border)]">
               {filteredProducts.map((product) => (
@@ -1130,6 +1389,7 @@ export function AdminDashboard({
               ))}
             </div>
           </div>
+          )}
         </div>
       )}
 
@@ -1262,11 +1522,13 @@ export function AdminDashboard({
                             </p>
                             <p>
                               Método:{' '}
-                              {order.paymentMethod === 'card'
-                                ? `Tarjeta •••• ${order.paymentLast4}`
-                                : order.paymentMethod === 'transfer'
-                                  ? 'Transferencia'
-                                  : 'Contra entrega'}
+                              {order.paymentMethod === 'mercadopago'
+                                ? 'Mercado Pago'
+                                : order.paymentMethod === 'card'
+                                  ? `Tarjeta •••• ${order.paymentLast4}`
+                                  : order.paymentMethod === 'transfer'
+                                    ? 'Transferencia'
+                                    : 'Contra entrega'}
                             </p>
                             <p>Ref: {order.paymentReference}</p>
                             <p>
@@ -1312,9 +1574,11 @@ export function AdminDashboard({
 
                         <div className="flex justify-end">
                           <a
-                            href={`${SOCIAL_LINKS.whatsappBaseUrl}?text=${encodeURIComponent(
+                            href={buildWhatsAppUrl(
+                              order.customerPhone ||
+                                draftConfig.texts.whatsappNumber,
                               `Hola ${order.customerName}! Te escribimos de ${draftConfig.brandName} sobre tu pedido #${order.orderNumber}.`
-                            )}`}
+                            )}
                             target="_blank"
                             rel="noopener noreferrer"
                             className="inline-flex items-center gap-1.5 px-3.5 py-2 min-h-[38px] bg-[var(--sk-canvas)] border border-[var(--sk-border)] hover:opacity-90 rounded-xl text-xs font-medium text-[var(--sk-text)]"

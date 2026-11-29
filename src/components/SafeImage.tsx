@@ -1,10 +1,11 @@
-import { useState } from 'react';
+import { CSSProperties, useEffect, useState } from 'react';
 import { Scissors } from 'lucide-react';
 
 interface SafeImageProps {
   src: string;
   alt: string;
   className?: string;
+  style?: CSSProperties;
   fallbackTitle?: string;
 }
 
@@ -12,9 +13,14 @@ export function SafeImage({
   src,
   alt,
   className = '',
+  style,
   fallbackTitle,
 }: SafeImageProps) {
   const [hasError, setHasError] = useState(false);
+
+  useEffect(() => {
+    setHasError(false);
+  }, [src]);
 
   if (hasError || !src) {
     return (
@@ -40,6 +46,8 @@ export function SafeImage({
       referrerPolicy="no-referrer"
       onError={() => setHasError(true)}
       className={className}
+      style={style}
+      draggable={false}
     />
   );
 }

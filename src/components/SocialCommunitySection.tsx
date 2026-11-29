@@ -8,7 +8,7 @@ import {
   ExternalLink,
   Pencil,
 } from 'lucide-react';
-import { SOCIAL_HIGHLIGHTS, SOCIAL_LINKS } from '../data/starterCatalog';
+import { SOCIAL_HIGHLIGHTS, buildWhatsAppUrl } from '../data/starterCatalog';
 import { SiteConfig } from '../types';
 import { SafeImage } from './SafeImage';
 import { EditorSectionTab } from './LiveSiteEditor';
@@ -43,9 +43,10 @@ export function SocialCommunitySection({
     }
   };
 
-  const whatsappInquiryUrl = `${SOCIAL_LINKS.whatsappBaseUrl}?text=${encodeURIComponent(
+  const whatsappInquiryUrl = buildWhatsAppUrl(
+    siteConfig.texts.whatsappNumber,
     siteConfig.texts.whatsappGreeting
-  )}`;
+  );
 
   const imageHeightClass =
     siteConfig.media.socialImageHeight === 'compact'

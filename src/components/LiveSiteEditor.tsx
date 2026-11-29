@@ -1,9 +1,10 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import {
   Type,
   Palette,
   Image as ImageIcon,
   FolderTree,
+  Truck,
   Check,
   RotateCcw,
   Plus,
@@ -15,6 +16,7 @@ import {
   Eye,
   Save,
   X,
+  Upload,
 } from 'lucide-react';
 import {
   BannerFitOption,
@@ -31,10 +33,17 @@ import { THEME_PRESETS } from '../data/defaultSiteConfig';
 import {
   PRESET_PRODUCT_IMAGES,
   TOP_BANNER_IMAGE_URL,
+  buildWhatsAppUrl,
+  formatCurrency,
 } from '../data/starterCatalog';
 import { SafeImage } from './SafeImage';
 
-export type EditorSectionTab = 'texts' | 'theme' | 'media' | 'categories';
+export type EditorSectionTab =
+  | 'texts'
+  | 'theme'
+  | 'media'
+  | 'categories'
+  | 'shipping';
 
 interface SiteConfigEditorContentProps {
   draftConfig: SiteConfig;
@@ -60,6 +69,38 @@ const THEME_COLOR_FIELDS: { key: keyof SiteTheme; label: string }[] = [
   { key: 'mintColor', label: 'Acento menta / éxito' },
 ];
 
+async function compressBannerImageFile(file: File): Promise<string> {
+  const objectUrl = URL.createObjectURL(file);
+  try {
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const el = new Image();
+      el.onload = () => resolve(el);
+      el.onerror = () => reject(new Error('No se pudo leer la imagen'));
+      el.src = objectUrl;
+    });
+
+    const maxDim = 1280;
+    const ratio = Math.min(1, maxDim / Math.max(img.width, img.height));
+    const width = Math.max(1, Math.round(img.width * ratio));
+    const height = Math.max(1, Math.round(img.height * ratio));
+
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) throw new Error('Error procesando imagen');
+    ctx.drawImage(img, 0, 0, width, height);
+
+    let dataUrl = canvas.toDataURL('image/jpeg', 0.82);
+    if (dataUrl.length > 260000) {
+      dataUrl = canvas.toDataURL('image/jpeg', 0.65);
+    }
+    return dataUrl;
+  } finally {
+    URL.revokeObjectURL(objectUrl);
+  }
+}
+
 export function SiteConfigEditorContent({
   draftConfig,
   onChangeDraft,
@@ -72,6 +113,8 @@ export function SiteConfigEditorContent({
   saveFeedback,
 }: SiteConfigEditorContentProps) {
   const [newCategoryName, setNewCategoryName] = useState('');
+  const [bannerUploadError, setBannerUploadError] = useState('');
+  const bannerFileRef = useRef<HTMLInputElement | null>(null);
 
   const updateText = (key: keyof SiteTexts, value: string) => {
     onChangeDraft({
@@ -91,6 +134,35 @@ export function SiteConfigEditorContent({
         [key]: value,
       },
     });
+  };
+
+  const handleBannerFileSelected = async (
+    e: React.ChangeEvent<HTMLInputElement>
+  ) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setBannerUploadError('');
+    if (!file.type.startsWith('image/')) {
+      setBannerUploadError('Seleccioná un archivo JPG, PNG o WebP.');
+      return;
+    }
+    try {
+      const dataUrl = await compressBannerImageFile(file);
+      if (dataUrl.length > 350000) {
+        setBannerUploadError(
+          'La imagen supera el límite recomendado. Probá una foto más liviana.'
+        );
+        return;
+      }
+      onChangeDraft({
+        ...draftConfig,
+        media: { ...draftConfig.media, bannerUrl: dataUrl },
+      });
+    } catch {
+      setBannerUploadError('No pudimos cargar esa foto desde tu dispositivo.');
+    } finally {
+      e.target.value = '';
+    }
   };
 
   const handleAddCategory = () => {
@@ -159,6 +231,14 @@ export function SiteConfigEditorContent({
         >
           <Type className="w-3.5 h-3.5" />
           <span>Textos</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => onTabChange('shipping')}
+          className={tabBtnClass('shipping')}
+        >
+          <Truck className="w-3.5 h-3.5" />
+          <span>Envío y WhatsApp</span>
         </button>
         <button
           type="button"
@@ -422,6 +502,157 @@ export function SiteConfigEditorContent({
         </div>
       )}
 
+      {/* PANEL: SHIPPING & WHATSAPP */}
+      {activeTab === 'shipping' && (
+        <div className="space-y-5">
+          <div className="p-4 bg-[var(--sk-canvas)] border border-[var(--sk-border)] rounded-2xl space-y-4">
+            <div>
+              <p className="text-xs font-semibold uppercase tracking-wider text-[var(--sk-primary)]">
+                Configuración de envíos
+              </p>
+              <p className="text-xs text-[var(--sk-muted)] mt-0.5">
+                Definí el importe del envío aplicado en la bolsa de compras y en el checkout.
+              </p>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div>
+                <label className="block text-xs font-medium text-[var(--sk-text)] mb-1">
+                  Importe del envío (ARS)
+                </label>
+                <input
+                  type="number"
+                  min={0}
+                  max={1000000}
+                  step={100}
+                  value={draftConfig.shippingCost}
+                  onChange={(e) =>
+                    onChangeDraft({
+                      ...draftConfig,
+                      shippingCost: Math.max(0, Number(e.target.value) || 0),
+                    })
+                  }
+                  className="w-full px-3.5 py-2.5 min-h-[42px] bg-[var(--sk-surface)] border border-[var(--sk-border)] rounded-xl text-sm font-mono tabular-nums text-[var(--sk-text)] focus:outline-none focus:border-[var(--sk-primary)]"
+                />
+                <p className="text-[11px] text-[var(--sk-muted)] mt-1">
+                  Ingresá <strong>0</strong> si querés ofrecer envío gratis en toda la tienda.
+                </p>
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-[var(--sk-text)] mb-1">
+                  Envío gratis a partir de (ARS)
+                </label>
+                <input
+                  type="number"
+                  min={0}
+                  max={50000000}
+                  step={500}
+                  value={draftConfig.freeShippingThreshold}
+                  onChange={(e) =>
+                    onChangeDraft({
+                      ...draftConfig,
+                      freeShippingThreshold: Math.max(
+                        0,
+                        Number(e.target.value) || 0
+                      ),
+                    })
+                  }
+                  className="w-full px-3.5 py-2.5 min-h-[42px] bg-[var(--sk-surface)] border border-[var(--sk-border)] rounded-xl text-sm font-mono tabular-nums text-[var(--sk-text)] focus:outline-none focus:border-[var(--sk-primary)]"
+                />
+                <p className="text-[11px] text-[var(--sk-muted)] mt-1">
+                  Poné <strong>0</strong> para cobrar siempre el importe fijo de envío sin mínimo bonificado.
+                </p>
+              </div>
+            </div>
+
+            <div className="text-xs text-[var(--sk-text)] bg-[var(--sk-surface)] border border-[var(--sk-border)] rounded-xl px-3.5 py-2.5">
+              Vista previa:{' '}
+              {draftConfig.shippingCost === 0 ? (
+                <strong className="text-[var(--sk-mint)]">
+                  Envío gratis en todos los pedidos.
+                </strong>
+              ) : draftConfig.freeShippingThreshold > 0 ? (
+                <span>
+                  Envío{' '}
+                  <strong className="font-mono tabular-nums">
+                    {formatCurrency(draftConfig.shippingCost)}
+                  </strong>{' '}
+                  · Gratis superando{' '}
+                  <strong className="font-mono tabular-nums">
+                    {formatCurrency(draftConfig.freeShippingThreshold)}
+                  </strong>
+                  .
+                </span>
+              ) : (
+                <span>
+                  Envío fijo{' '}
+                  <strong className="font-mono tabular-nums">
+                    {formatCurrency(draftConfig.shippingCost)}
+                  </strong>
+                  .
+                </span>
+              )}
+            </div>
+          </div>
+
+          <div className="p-4 bg-[var(--sk-canvas)] border border-[var(--sk-border)] rounded-2xl space-y-4">
+            <div>
+              <p className="text-xs font-semibold uppercase tracking-wider text-[var(--sk-primary)]">
+                WhatsApp de contacto directo
+              </p>
+              <p className="text-xs text-[var(--sk-muted)] mt-0.5">
+                Los botones de WhatsApp en portada, comunidad, pie de página y confirmación de compra abrirán un chat directo con este número.
+              </p>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div>
+                <label className="block text-xs font-medium text-[var(--sk-text)] mb-1">
+                  Número de WhatsApp (con código de país)
+                </label>
+                <input
+                  type="tel"
+                  maxLength={30}
+                  value={draftConfig.texts.whatsappNumber}
+                  onChange={(e) => updateText('whatsappNumber', e.target.value)}
+                  placeholder="Ej: 5491155550192"
+                  className="w-full px-3.5 py-2.5 min-h-[42px] bg-[var(--sk-surface)] border border-[var(--sk-border)] rounded-xl text-sm font-mono text-[var(--sk-text)] focus:outline-none focus:border-[var(--sk-primary)]"
+                />
+                <p className="text-[11px] text-[var(--sk-muted)] mt-1">
+                  Argentina: 54 + 9 + código de área + número sin 0 ni 15.
+                </p>
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-[var(--sk-text)] mb-1">
+                  Mensaje inicial predeterminado
+                </label>
+                <input
+                  type="text"
+                  maxLength={200}
+                  value={draftConfig.texts.whatsappGreeting}
+                  onChange={(e) =>
+                    updateText('whatsappGreeting', e.target.value)
+                  }
+                  className="w-full px-3.5 py-2.5 min-h-[42px] bg-[var(--sk-surface)] border border-[var(--sk-border)] rounded-xl text-sm text-[var(--sk-text)] focus:outline-none focus:border-[var(--sk-primary)]"
+                />
+              </div>
+            </div>
+
+            <div className="text-xs text-[var(--sk-muted)] bg-[var(--sk-surface)] border border-[var(--sk-border)] rounded-xl px-3.5 py-2.5 truncate">
+              Enlace activo:{' '}
+              <span className="font-mono text-[var(--sk-text)]">
+                {buildWhatsAppUrl(
+                  draftConfig.texts.whatsappNumber,
+                  draftConfig.texts.whatsappGreeting
+                )}
+              </span>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* PANEL 2: THEME COLORS & DISPLAY FONT */}
       {activeTab === 'theme' && (
         <div className="space-y-5">
@@ -544,9 +775,30 @@ export function SiteConfigEditorContent({
       {activeTab === 'media' && (
         <div className="space-y-5">
           <div>
-            <label className="block text-xs font-semibold uppercase tracking-wider text-[var(--sk-primary)] mb-2">
-              Imagen del banner superior
-            </label>
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+              <label className="text-xs font-semibold uppercase tracking-wider text-[var(--sk-primary)]">
+                Imagen del banner superior
+              </label>
+              <input
+                ref={bannerFileRef}
+                type="file"
+                accept="image/*"
+                onChange={handleBannerFileSelected}
+                className="hidden"
+              />
+              <button
+                type="button"
+                onClick={() => bannerFileRef.current?.click()}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-[var(--sk-primary)] hover:bg-[var(--sk-primary-hover)] text-white text-xs font-medium rounded-xl cursor-pointer"
+              >
+                <Upload className="w-3.5 h-3.5" />
+                <span>Subir banner desde archivo local</span>
+              </button>
+            </div>
+            {bannerUploadError && (
+              <p className="text-xs text-[#9E2A4D] mb-2">{bannerUploadError}</p>
+            )}
+
             <div className="grid grid-cols-3 sm:grid-cols-6 gap-2 mb-2.5">
               {[
                 { label: 'Banner Original Skarlata', url: TOP_BANNER_IMAGE_URL },
@@ -580,15 +832,23 @@ export function SiteConfigEditorContent({
             </div>
             <input
               type="text"
-              maxLength={500}
-              value={draftConfig.media.bannerUrl}
+              maxLength={350000}
+              value={
+                draftConfig.media.bannerUrl.startsWith('data:')
+                  ? ''
+                  : draftConfig.media.bannerUrl
+              }
               onChange={(e) =>
                 onChangeDraft({
                   ...draftConfig,
                   media: { ...draftConfig.media, bannerUrl: e.target.value },
                 })
               }
-              placeholder="/assets/aistudio/... o https://..."
+              placeholder={
+                draftConfig.media.bannerUrl.startsWith('data:')
+                  ? 'Foto local cargada (o pegá una URL https://... para reemplazarla)'
+                  : '/assets/aistudio/... o https://...'
+              }
               className="w-full px-3 py-2 min-h-[40px] bg-[var(--sk-canvas)] border border-[var(--sk-border)] rounded-xl text-xs font-mono text-[var(--sk-text)]"
             />
           </div>
@@ -606,6 +866,7 @@ export function SiteConfigEditorContent({
                     media: {
                       ...draftConfig.media,
                       bannerHeight: e.target.value as BannerHeightOption,
+                      bannerCustomHeight: 0,
                     },
                   })
                 }
@@ -616,6 +877,35 @@ export function SiteConfigEditorContent({
                 <option value="medium">Mediano (hasta 380 px)</option>
                 <option value="tall">Grande (hasta 520 px)</option>
               </select>
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-[var(--sk-text)] mb-1.5">
+                Altura exacta del banner (o arrastrá el borde con el mouse)
+              </label>
+              <div className="flex items-center gap-2">
+                <input
+                  type="range"
+                  min={160}
+                  max={680}
+                  value={draftConfig.media.bannerCustomHeight || 320}
+                  onChange={(e) =>
+                    onChangeDraft({
+                      ...draftConfig,
+                      media: {
+                        ...draftConfig.media,
+                        bannerCustomHeight: Number(e.target.value),
+                      },
+                    })
+                  }
+                  className="flex-1 accent-[var(--sk-primary)]"
+                />
+                <span className="text-xs font-mono tabular-nums text-[var(--sk-text)] w-14 text-right">
+                  {draftConfig.media.bannerCustomHeight > 0
+                    ? `${draftConfig.media.bannerCustomHeight}px`
+                    : 'Auto'}
+                </span>
+              </div>
             </div>
 
             <div>
@@ -642,7 +932,7 @@ export function SiteConfigEditorContent({
 
             <div>
               <label className="block text-xs font-medium text-[var(--sk-text)] mb-1.5">
-                Tamaño / proporción de fotos del catálogo
+                Proporción de fotos del catálogo
               </label>
               <select
                 value={draftConfig.media.productAspect}
@@ -652,6 +942,7 @@ export function SiteConfigEditorContent({
                     media: {
                       ...draftConfig.media,
                       productAspect: e.target.value as ProductAspectOption,
+                      productPhotoHeight: 0,
                     },
                   })
                 }
@@ -662,6 +953,35 @@ export function SiteConfigEditorContent({
                 <option value="3/4">Vertical alto (3:4)</option>
                 <option value="16/9">Panorámico compacto (16:9)</option>
               </select>
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-[var(--sk-text)] mb-1.5">
+                Altura exacta fotos de productos (o arrastrá en tienda)
+              </label>
+              <div className="flex items-center gap-2">
+                <input
+                  type="range"
+                  min={150}
+                  max={480}
+                  value={draftConfig.media.productPhotoHeight || 240}
+                  onChange={(e) =>
+                    onChangeDraft({
+                      ...draftConfig,
+                      media: {
+                        ...draftConfig.media,
+                        productPhotoHeight: Number(e.target.value),
+                      },
+                    })
+                  }
+                  className="flex-1 accent-[var(--sk-primary)]"
+                />
+                <span className="text-xs font-mono tabular-nums text-[var(--sk-text)] w-14 text-right">
+                  {draftConfig.media.productPhotoHeight > 0
+                    ? `${draftConfig.media.productPhotoHeight}px`
+                    : 'Auto'}
+                </span>
+              </div>
             </div>
 
             <div>
@@ -861,7 +1181,7 @@ export function LiveSiteEditor({
   saveFeedback,
 }: LiveSiteEditorProps) {
   return (
-    <div className="fixed bottom-16 md:bottom-4 right-3 left-3 md:left-auto md:w-[540px] z-40">
+    <div className="fixed bottom-16 md:bottom-4 right-3 left-3 md:left-auto md:w-[560px] z-40">
       {/* Collapsible Full Editor Panel */}
       {isDrawerOpen && (
         <div className="mb-2.5 bg-[var(--sk-surface)] border border-[var(--sk-border)] rounded-2xl shadow-xl overflow-hidden flex flex-col max-h-[72vh]">
@@ -871,7 +1191,7 @@ export function LiveSiteEditor({
                 Editor visual en vivo
               </p>
               <p className="text-xs text-[var(--sk-muted)]">
-                Cada cambio se refleja al instante sobre la tienda
+                Arrastrá fotos o bordes con el mouse sobre la tienda o editá aquí
               </p>
             </div>
             <div className="flex items-center gap-1.5">

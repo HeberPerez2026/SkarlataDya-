@@ -1,5 +1,13 @@
-import { ArrowRight, Sparkles, Pencil } from 'lucide-react';
-import { SiteConfig } from '../types';
+import { useRef, useState } from 'react';
+import {
+  ArrowRight,
+  Sparkles,
+  Pencil,
+  Move,
+  GripHorizontal,
+  RotateCcw,
+} from 'lucide-react';
+import { SiteConfig, SiteMediaConfig } from '../types';
 import { SafeImage } from './SafeImage';
 import { EditorSectionTab } from './LiveSiteEditor';
 
@@ -7,6 +15,7 @@ interface HeroSectionProps {
   siteConfig: SiteConfig;
   editMode: boolean;
   onEditSection: (tab: EditorSectionTab) => void;
+  onUpdateMedia: (patch: Partial<SiteMediaConfig>) => void;
   onExploreCatalog: () => void;
   onOpenCustomGuide: () => void;
 }
@@ -15,13 +24,22 @@ export function HeroSection({
   siteConfig,
   editMode,
   onEditSection,
+  onUpdateMedia,
   onExploreCatalog,
   onOpenCustomGuide,
 }: HeroSectionProps) {
   const { media, texts, brandName } = siteConfig;
+  const bannerBoxRef = useRef<HTMLDivElement | null>(null);
+  const [resizingBanner, setResizingBanner] = useState(false);
+  const [panningBanner, setPanningBanner] = useState(false);
 
-  const bannerHeightClass =
-    media.bannerHeight === 'compact'
+  const hasCustomHeight =
+    typeof media.bannerCustomHeight === 'number' &&
+    media.bannerCustomHeight > 0;
+
+  const bannerHeightClass = hasCustomHeight
+    ? ''
+    : media.bannerHeight === 'compact'
       ? 'h-48 sm:h-60'
       : media.bannerHeight === 'medium'
         ? 'h-64 sm:h-96'
@@ -32,6 +50,64 @@ export function HeroSection({
   const bannerFitClass =
     media.bannerFit === 'contain' ? 'object-contain' : 'object-cover';
 
+  const handleResizePointerDown = (e: React.PointerEvent) => {
+    if (!editMode) return;
+    e.preventDefault();
+    e.stopPropagation();
+
+    const currentHeight =
+      bannerBoxRef.current?.getBoundingClientRect().height ||
+      media.bannerCustomHeight ||
+      320;
+    const startY = e.clientY;
+    setResizingBanner(true);
+
+    const handleMove = (ev: PointerEvent) => {
+      const deltaY = ev.clientY - startY;
+      const nextHeight = Math.max(
+        160,
+        Math.min(680, Math.round(currentHeight + deltaY))
+      );
+      onUpdateMedia({ bannerCustomHeight: nextHeight });
+    };
+
+    const handleUp = () => {
+      setResizingBanner(false);
+      window.removeEventListener('pointermove', handleMove);
+      window.removeEventListener('pointerup', handleUp);
+    };
+
+    window.addEventListener('pointermove', handleMove);
+    window.addEventListener('pointerup', handleUp);
+  };
+
+  const handlePanPointerDown = (e: React.PointerEvent) => {
+    if (!editMode) return;
+    e.preventDefault();
+    const startX = e.clientX;
+    const startY = e.clientY;
+    const initialX = media.bannerPosX ?? 50;
+    const initialY = media.bannerPosY ?? 50;
+    setPanningBanner(true);
+
+    const handleMove = (ev: PointerEvent) => {
+      const dx = ev.clientX - startX;
+      const dy = ev.clientY - startY;
+      const nextX = Math.max(0, Math.min(100, Math.round(initialX - dx * 0.2)));
+      const nextY = Math.max(0, Math.min(100, Math.round(initialY - dy * 0.2)));
+      onUpdateMedia({ bannerPosX: nextX, bannerPosY: nextY });
+    };
+
+    const handleUp = () => {
+      setPanningBanner(false);
+      window.removeEventListener('pointermove', handleMove);
+      window.removeEventListener('pointerup', handleUp);
+    };
+
+    window.addEventListener('pointermove', handleMove);
+    window.addEventListener('pointerup', handleUp);
+  };
+
   return (
     <section
       id="inicio"
@@ -40,23 +116,88 @@ export function HeroSection({
       {/* Superior Brand Banner */}
       <div className="w-full bg-[var(--sk-surface)] border-b border-[var(--sk-border)]">
         <div className="max-w-6xl mx-auto px-0 sm:px-6 pt-0 sm:pt-5 pb-0 sm:pb-4 relative">
-          <div className="sm:rounded-2xl overflow-hidden border-y sm:border border-[var(--sk-border)] bg-[var(--sk-surface)] relative">
+          <div
+            ref={bannerBoxRef}
+            onPointerDown={editMode ? handlePanPointerDown : undefined}
+            style={
+              hasCustomHeight
+                ? { height: `${media.bannerCustomHeight}px` }
+                : undefined
+            }
+            className={`sm:rounded-2xl overflow-hidden border-y sm:border bg-[var(--sk-surface)] relative select-none ${
+              editMode
+                ? 'border-[var(--sk-primary)] cursor-move'
+                : 'border-[var(--sk-border)]'
+            }`}
+          >
             <SafeImage
               src={media.bannerUrl}
               alt={`${brandName} — Telas lavanda, rosa, menta y herramientas de costura`}
               fallbackTitle={brandName}
-              className={`w-full block ${bannerHeightClass} ${bannerFitClass}`}
+              className={`w-full block ${hasCustomHeight ? 'h-full' : bannerHeightClass} ${bannerFitClass}`}
+              style={{
+                objectPosition: `${media.bannerPosX ?? 50}% ${media.bannerPosY ?? 50}%`,
+              }}
             />
 
             {editMode && (
-              <button
-                type="button"
-                onClick={() => onEditSection('media')}
-                className="absolute top-3 right-3 inline-flex items-center gap-1.5 px-3 py-2 min-h-[38px] bg-[var(--sk-surface)]/95 border border-[var(--sk-primary)] text-xs font-semibold text-[var(--sk-text)] rounded-xl shadow-sm cursor-pointer hover:bg-[var(--sk-canvas)]"
-              >
-                <Pencil className="w-3.5 h-3.5 text-[var(--sk-primary)]" />
-                <span>Editar foto y tamaño de banner</span>
-              </button>
+              <>
+                <div className="absolute top-3 left-3 right-3 flex flex-wrap items-center justify-between gap-2 pointer-events-none">
+                  <span className="inline-flex items-center gap-1.5 px-2.5 py-1.5 bg-[var(--sk-surface)]/95 border border-[var(--sk-border)] rounded-lg text-[11px] font-medium text-[var(--sk-text)] shadow-sm">
+                    <Move className="w-3.5 h-3.5 text-[var(--sk-primary)]" />
+                    <span>
+                      {panningBanner
+                        ? `Posición ${media.bannerPosX ?? 50}% · ${media.bannerPosY ?? 50}%`
+                        : 'Arrastrá la imagen para mover encuadre'}
+                    </span>
+                  </span>
+
+                  <div className="flex items-center gap-1.5 pointer-events-auto">
+                    {hasCustomHeight && (
+                      <button
+                        type="button"
+                        onPointerDown={(e) => e.stopPropagation()}
+                        onClick={() =>
+                          onUpdateMedia({
+                            bannerCustomHeight: 0,
+                            bannerPosX: 50,
+                            bannerPosY: 50,
+                          })
+                        }
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 bg-[var(--sk-surface)]/95 border border-[var(--sk-border)] rounded-lg text-[11px] font-medium text-[var(--sk-text)] shadow-sm cursor-pointer"
+                      >
+                        <RotateCcw className="w-3 h-3" />
+                        <span>Restablecer</span>
+                      </button>
+                    )}
+
+                    <button
+                      type="button"
+                      onPointerDown={(e) => e.stopPropagation()}
+                      onClick={() => onEditSection('media')}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-[var(--sk-surface)]/95 border border-[var(--sk-primary)] text-xs font-semibold text-[var(--sk-text)] rounded-lg shadow-sm cursor-pointer hover:bg-[var(--sk-canvas)]"
+                    >
+                      <Pencil className="w-3.5 h-3.5 text-[var(--sk-primary)]" />
+                      <span>Cambiar foto</span>
+                    </button>
+                  </div>
+                </div>
+
+                {/* Mouse-drag Bottom Resize Handle */}
+                <button
+                  type="button"
+                  onPointerDown={handleResizePointerDown}
+                  aria-label="Arrastrar verticalmente para cambiar el tamaño del banner"
+                  className="absolute bottom-0 left-0 right-0 h-7 bg-gradient-to-t from-black/45 to-transparent flex items-center justify-center gap-1.5 text-[11px] font-medium text-white cursor-ns-resize"
+                >
+                  <GripHorizontal className="w-4 h-4" />
+                  <span className="tabular-nums">
+                    {resizingBanner || hasCustomHeight
+                      ? `Alto: ${media.bannerCustomHeight} px`
+                      : 'Arrastrar borde para ajustar tamaño'}
+                  </span>
+                </button>
+              </>
             )}
           </div>
         </div>
