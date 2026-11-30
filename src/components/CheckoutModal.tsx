@@ -14,6 +14,8 @@ import {
   RefreshCw,
   Upload,
   Trash2,
+  Search,
+  UserCheck,
 } from 'lucide-react';
 import { User } from 'firebase/auth';
 import {
@@ -22,7 +24,6 @@ import {
   getDoc,
   increment,
   serverTimestamp,
-  updateDoc,
   writeBatch,
 } from 'firebase/firestore';
 import {
@@ -38,7 +39,12 @@ import {
   PaymentMethod,
 } from '../types';
 import { formatCurrency, buildWhatsAppUrl } from '../data/starterCatalog';
-import { compressReceiptImageFile } from '../utils/orderActions';
+import {
+  compressReceiptImageFile,
+  deriveGuestAccessKey,
+  saveGuestOrderCredential,
+  sha256Hex,
+} from '../utils/orderActions';
 
 interface CheckoutModalProps {
   isOpen: boolean;
@@ -55,6 +61,7 @@ interface CheckoutModalProps {
   brandName: string;
   onOrderCompleted: () => void;
   onViewOrders: () => void;
+  onLookupOrder?: (orderCode: string) => void;
 }
 
 function isValidLuhn(digits: string): boolean {
@@ -87,6 +94,12 @@ function formatExpiry(raw: string): string {
   return digits;
 }
 
+function generateOrderNumber(): string {
+  const randomDigits = Math.floor(1000 + Math.random() * 8999);
+  const randomTail = Math.random().toString(36).slice(2, 6).toUpperCase();
+  return `SK-${randomDigits}${randomTail}`;
+}
+
 export function CheckoutModal({
   isOpen,
   onClose,
@@ -102,6 +115,7 @@ export function CheckoutModal({
   brandName,
   onOrderCompleted,
   onViewOrders,
+  onLookupOrder,
 }: CheckoutModalProps) {
   const [customerName, setCustomerName] = useState('');
   const [customerEmail, setCustomerEmail] = useState('');
@@ -124,9 +138,12 @@ export function CheckoutModal({
   const [transferRef, setTransferRef] = useState('');
   const [transferReceiptUrl, setTransferReceiptUrl] = useState('');
   const [uploadingReceipt, setUploadingReceipt] = useState(false);
-  const [copiedField, setCopiedField] = useState<'alias' | 'cbu' | null>(null);
+  const [copiedField, setCopiedField] = useState<'alias' | 'cbu' | 'code' | null>(
+    null
+  );
 
   const [submitting, setSubmitting] = useState(false);
+  const [signingInGoogle, setSigningInGoogle] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
   const [pendingMpOrder, setPendingMpOrder] = useState<{
     orderId: string;
@@ -135,13 +152,32 @@ export function CheckoutModal({
     initPoint: string;
     checking: boolean;
     statusMessage: string;
+    guestAccessKey?: string;
+    isGuest?: boolean;
   } | null>(null);
 
   const [confirmedOrder, setConfirmedOrder] = useState<{
     orderNumber: string;
     total: number;
     paymentMethod: PaymentMethod;
+    isGuest: boolean;
   } | null>(null);
+
+  // Reset form fields whenever the authenticated user changes so no prior user's data leaks
+  useEffect(() => {
+    setCustomerName('');
+    setCustomerEmail('');
+    setCustomerPhone('');
+    setShippingCity('');
+    setShippingAddress('');
+    setCardNumber('');
+    setCardExpiry('');
+    setCardCvv('');
+    setCardHolder('');
+    setTransferRef('');
+    setTransferReceiptUrl('');
+    setErrorMsg('');
+  }, [user?.uid]);
 
   useEffect(() => {
     if (!isOpen) {
@@ -191,15 +227,17 @@ export function CheckoutModal({
     }
   }, [enabledPaymentMethods, paymentMethod]);
 
-  // Listen for Mercado Pago return postMessage from popup
   const verifyMercadoPagoPayment = async (
     orderId: string,
     orderNumber: string,
     total: number,
-    paymentId = ''
+    paymentId = '',
+    guestAccessKey = '',
+    isGuest = false
   ) => {
     const activeUser = user;
-    if (!activeUser) return;
+    if (!activeUser && !guestAccessKey) return;
+
     setPendingMpOrder((prev) =>
       prev
         ? {
@@ -210,14 +248,22 @@ export function CheckoutModal({
         : null
     );
     try {
-      const idToken = await activeUser.getIdToken();
+      const headers: Record<string, string> = {};
+      if (activeUser) {
+        const idToken = await activeUser.getIdToken();
+        headers.Authorization = `Bearer ${idToken}`;
+      } else if (guestAccessKey) {
+        headers['X-Guest-Key'] = guestAccessKey;
+      }
+
+      const params = new URLSearchParams({
+        orderId,
+        paymentId,
+        orderNumber,
+      });
       const resp = await fetch(
-        `/api/mercadopago/check-payment?orderId=${encodeURIComponent(
-          orderId
-        )}&paymentId=${encodeURIComponent(paymentId)}`,
-        {
-          headers: { Authorization: `Bearer ${idToken}` },
-        }
+        `/api/mercadopago/check-payment?${params.toString()}`,
+        { headers }
       );
       if (!resp.ok) {
         throw new Error('No se pudo consultar el estado del pago');
@@ -235,26 +281,48 @@ export function CheckoutModal({
           0,
           64
         );
-        await updateDoc(doc(db, 'orders', orderId), {
+        const safeReceiptUrl =
+          typeof result.receiptUrl === 'string' &&
+          result.receiptUrl.startsWith('https://')
+            ? result.receiptUrl.slice(0, 500)
+            : '';
+        const safeMethodType =
+          typeof result.paymentMethodType === 'string'
+            ? result.paymentMethodType.slice(0, 60)
+            : '';
+        const paymentReference = `MP-${finalMpId || 'OK'}`.slice(0, 64);
+
+        const batch = writeBatch(db);
+        batch.update(doc(db, 'orders', orderId), {
           paymentStatus: 'paid',
-          paymentReference: `MP-${finalMpId || 'OK'}`.slice(0, 64),
+          paymentReference,
           mpPaymentId: finalMpId,
-          mpReceiptUrl:
-            typeof result.receiptUrl === 'string' &&
-            result.receiptUrl.startsWith('https://')
-              ? result.receiptUrl.slice(0, 500)
-              : '',
-          mpPaymentMethodType:
-            typeof result.paymentMethodType === 'string'
-              ? result.paymentMethodType.slice(0, 60)
-              : '',
+          mpReceiptUrl: safeReceiptUrl,
+          mpPaymentMethodType: safeMethodType,
           updatedAt: serverTimestamp(),
         });
+
+        const trackingRef = doc(db, 'order_tracking', orderNumber);
+        const trackingSnap = await getDoc(trackingRef);
+        if (trackingSnap.exists()) {
+          batch.update(trackingRef, {
+            paymentStatus: 'paid',
+            paymentReference,
+            mpPaymentId: finalMpId,
+            mpReceiptUrl: safeReceiptUrl,
+            mpPaymentMethodType: safeMethodType,
+            updatedAt: serverTimestamp(),
+          });
+        }
+
+        await batch.commit();
+
         setPendingMpOrder(null);
         setConfirmedOrder({
           orderNumber,
           total,
           paymentMethod: 'mercadopago',
+          isGuest,
         });
         onOrderCompleted();
       } else {
@@ -278,7 +346,7 @@ export function CheckoutModal({
               ...prev,
               checking: false,
               statusMessage:
-                'No pudimos verificar ahora. Podés volver a consultar en segundos o ver tu pedido en Mis Pedidos.',
+                'No pudimos verificar ahora. Podés volver a consultar con tu código de operación en "Consultar pedido".',
             }
           : null
       );
@@ -298,7 +366,9 @@ export function CheckoutModal({
           pendingMpOrder.orderId,
           pendingMpOrder.orderNumber,
           pendingMpOrder.total,
-          typeof ev.data.paymentId === 'string' ? ev.data.paymentId : ''
+          typeof ev.data.paymentId === 'string' ? ev.data.paymentId : '',
+          pendingMpOrder.guestAccessKey || '',
+          Boolean(pendingMpOrder.isGuest)
         );
       }
     };
@@ -320,7 +390,10 @@ export function CheckoutModal({
   const shippingCost = qualifiesFree ? 0 : configuredShippingCost;
   const total = subtotal + shippingCost;
 
-  const handleCopyText = async (text: string, field: 'alias' | 'cbu') => {
+  const handleCopyText = async (
+    text: string,
+    field: 'alias' | 'cbu' | 'code'
+  ) => {
     try {
       await navigator.clipboard.writeText(text);
     } catch {
@@ -356,6 +429,20 @@ export function CheckoutModal({
     }
   };
 
+  const handleOptionalGoogleSignIn = async () => {
+    setSigningInGoogle(true);
+    setErrorMsg('');
+    try {
+      await signInWithGoogle();
+    } catch (err) {
+      if (!(err instanceof Error && err.message.includes('popup-closed-by-user'))) {
+        setErrorMsg('No se pudo conectar con Google. Podés comprar sin registrarte igualmente.');
+      }
+    } finally {
+      setSigningInGoogle(false);
+    }
+  };
+
   const handleSubmitOrder = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg('');
@@ -388,11 +475,12 @@ export function CheckoutModal({
     if (
       cleanName.length < 2 ||
       cleanEmail.length < 3 ||
-      cleanPhone.length < 5 ||
-      cleanCity.length < 2 ||
-      cleanAddress.length < 4
+      !cleanEmail.includes('@') ||
+      cleanPhone.length < 5
     ) {
-      setErrorMsg('Por favor completá todos los datos de contacto y envío.');
+      setErrorMsg(
+        'Por favor completá tu nombre, email y número de WhatsApp/teléfono.'
+      );
       return;
     }
 
@@ -453,52 +541,52 @@ export function CheckoutModal({
     setSubmitting(true);
 
     try {
-      let activeUser = user;
-      if (!activeUser) {
-        const credential = await signInWithGoogle();
-        activeUser = credential.user;
-      }
+      const isSignedInVerified = Boolean(user && user.emailVerified);
+      const isGuest = !isSignedInVerified;
+      const orderNumber = generateOrderNumber();
 
-      if (!activeUser || !activeUser.emailVerified) {
-        setErrorMsg(
-          'Necesitamos verificar tu cuenta de Google para proteger el pedido.'
-        );
-        setSubmitting(false);
-        return;
-      }
+      const effectiveUid = isSignedInVerified
+        ? user!.uid
+        : `guest_${Date.now().toString(36)}_${Math.random()
+            .toString(36)
+            .slice(2, 8)}`;
 
-      const orderNumber = `SK-${Math.floor(1000 + Math.random() * 8999)}${Date.now()
-        .toString(36)
-        .slice(-2)
-        .toUpperCase()}`;
+      let guestAccessKey = '';
+      let guestVerifyHash = '';
+      if (isGuest) {
+        guestAccessKey = await deriveGuestAccessKey(orderNumber, cleanEmail);
+        guestVerifyHash = await sha256Hex(guestAccessKey);
+      }
 
       const orderRef = doc(collection(db, 'orders'));
-      const customerRef = doc(db, 'customers', activeUser.uid);
-      const existingCustomerSnap = await getDoc(customerRef);
-
+      const trackingRef = doc(db, 'order_tracking', orderNumber);
       const batch = writeBatch(db);
+
+      const sanitizedItems = items.slice(0, 20).map((item) => ({
+        productId: item.productId,
+        productName: item.productName.slice(0, 100),
+        unitPrice: item.unitPrice,
+        quantity: item.quantity,
+        selectedColor: item.selectedColor.slice(0, 40),
+        customText: item.customText.slice(0, 24),
+        customNote: item.customNote.slice(0, 180),
+        imageUrl:
+          items.length > 6 && item.imageUrl.startsWith('data:')
+            ? ''
+            : item.imageUrl.slice(0, 80000),
+      }));
 
       batch.set(orderRef, {
         orderNumber,
-        userId: activeUser.uid,
+        userId: effectiveUid,
         customerName: cleanName,
         customerEmail: cleanEmail,
         customerPhone: cleanPhone,
         shippingAddress: cleanAddress,
         shippingCity: cleanCity,
-        items: items.slice(0, 20).map((item) => ({
-          productId: item.productId,
-          productName: item.productName.slice(0, 100),
-          unitPrice: item.unitPrice,
-          quantity: item.quantity,
-          selectedColor: item.selectedColor.slice(0, 40),
-          customText: item.customText.slice(0, 24),
-          customNote: item.customNote.slice(0, 180),
-          imageUrl:
-            items.length > 6 && item.imageUrl.startsWith('data:')
-              ? ''
-              : item.imageUrl.slice(0, 80000),
-        })),
+        isGuest,
+        ...(isGuest ? { guestAccessKey } : {}),
+        items: sanitizedItems,
         subtotal,
         shippingCost,
         total,
@@ -514,33 +602,61 @@ export function CheckoutModal({
         updatedAt: serverTimestamp(),
       });
 
-      if (existingCustomerSnap.exists()) {
-        batch.update(customerRef, {
-          name: cleanName,
-          email: cleanEmail,
-          phone: cleanPhone,
-          city: cleanCity,
-          address: cleanAddress,
-          ordersCount: increment(1),
-          totalSpent: increment(total),
-          lastOrderAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
-        });
-      } else {
-        batch.set(customerRef, {
-          uid: activeUser.uid,
-          name: cleanName,
-          email: cleanEmail,
-          phone: cleanPhone,
-          city: cleanCity,
-          address: cleanAddress,
-          ordersCount: 1,
-          totalSpent: total,
-          notes: '',
-          lastOrderAt: serverTimestamp(),
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
-        });
+      const firstName = cleanName.split(/\s+/)[0]?.slice(0, 50) || 'Cliente';
+      batch.set(trackingRef, {
+        orderId: orderRef.id,
+        orderNumber,
+        userId: effectiveUid,
+        isGuest,
+        ...(isGuest ? { guestVerifyHash } : {}),
+        customerFirstName: firstName,
+        items: sanitizedItems,
+        subtotal,
+        shippingCost,
+        total,
+        paymentMethod,
+        paymentStatus,
+        paymentLast4,
+        paymentReference,
+        hasTransferReceipt: Boolean(
+          paymentMethod === 'transfer' && transferReceiptUrl
+        ),
+        status: 'pendiente',
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+
+      if (isSignedInVerified && user) {
+        const customerRef = doc(db, 'customers', user.uid);
+        const existingCustomerSnap = await getDoc(customerRef);
+        if (existingCustomerSnap.exists()) {
+          batch.update(customerRef, {
+            name: cleanName,
+            email: cleanEmail,
+            phone: cleanPhone,
+            city: cleanCity,
+            address: cleanAddress,
+            ordersCount: increment(1),
+            totalSpent: increment(total),
+            lastOrderAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+        } else {
+          batch.set(customerRef, {
+            uid: user.uid,
+            name: cleanName,
+            email: cleanEmail,
+            phone: cleanPhone,
+            city: cleanCity,
+            address: cleanAddress,
+            ordersCount: 1,
+            totalSpent: total,
+            notes: '',
+            lastOrderAt: serverTimestamp(),
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+        }
       }
 
       // Decrement inventory for live Firestore products
@@ -563,17 +679,34 @@ export function CheckoutModal({
 
       await batch.commit();
 
+      if (isGuest) {
+        saveGuestOrderCredential({
+          orderId: orderRef.id,
+          orderNumber,
+          guestAccessKey,
+          customerEmail: cleanEmail,
+          createdAtIso: new Date().toISOString(),
+        });
+      }
+
       if (paymentMethod === 'mercadopago') {
-        const idToken = await activeUser.getIdToken();
+        const headers: Record<string, string> = {
+          'Content-Type': 'application/json',
+        };
+        if (isSignedInVerified && user) {
+          const idToken = await user.getIdToken();
+          headers.Authorization = `Bearer ${idToken}`;
+        } else if (guestAccessKey) {
+          headers['X-Guest-Key'] = guestAccessKey;
+        }
+
         const prefResp = await fetch('/api/mercadopago/create-preference', {
           method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${idToken}`,
-          },
+          headers,
           body: JSON.stringify({
             orderId: orderRef.id,
             orderNumber,
+            guestAccessKey,
             items: items.map((i) => ({
               title: i.productName,
               quantity: i.quantity,
@@ -595,14 +728,13 @@ export function CheckoutModal({
         if (!prefResp.ok || !prefData.initPoint) {
           setErrorMsg(
             prefData.error ||
-              'El pedido se creó, pero no pudimos iniciar Mercado Pago. Podés revisarlo en Mis Pedidos.'
+              `El pedido #${orderNumber} se creó, pero no pudimos iniciar Mercado Pago. Podés consultarlo con ese código.`
           );
           onOrderCompleted();
           setSubmitting(false);
           return;
         }
 
-        // Open Mercado Pago Checkout Pro directly in popup window
         const popup = window.open(
           prefData.initPoint,
           'mp_checkout',
@@ -615,6 +747,8 @@ export function CheckoutModal({
           total,
           initPoint: prefData.initPoint,
           checking: false,
+          guestAccessKey,
+          isGuest,
           statusMessage: popup
             ? 'Completá el pago en la ventana emergente de Mercado Pago. Al finalizar volverás automáticamente aquí.'
             : 'Tu navegador bloqueó la ventana emergente. Tocá "Abrir Mercado Pago" debajo para pagar.',
@@ -623,7 +757,6 @@ export function CheckoutModal({
         return;
       }
 
-      // Clear sensitive card state & upload preview immediately
       setCardNumber('');
       setCardCvv('');
       setCardExpiry('');
@@ -635,23 +768,18 @@ export function CheckoutModal({
         orderNumber,
         total,
         paymentMethod,
+        isGuest,
       });
       onOrderCompleted();
     } catch (err) {
-      if (err instanceof Error && err.message.includes('popup-closed-by-user')) {
+      try {
+        handleFirestoreError(err, OperationType.WRITE, 'orders');
+      } catch (wrapped) {
         setErrorMsg(
-          'Cerraste el inicio de sesión de Google antes de confirmar.'
+          wrapped instanceof Error
+            ? 'No pudimos registrar el pedido. Revisá los datos e intentá nuevamente.'
+            : 'Error al confirmar pedido.'
         );
-      } else {
-        try {
-          handleFirestoreError(err, OperationType.WRITE, 'orders');
-        } catch (wrapped) {
-          setErrorMsg(
-            wrapped instanceof Error
-              ? 'No pudimos registrar el pedido. Revisá los datos e intentá nuevamente.'
-              : 'Error al confirmar pedido.'
-          );
-        }
       }
     } finally {
       setSubmitting(false);
@@ -687,7 +815,7 @@ export function CheckoutModal({
                 ? 'Pedido confirmado'
                 : pendingMpOrder
                   ? 'Pago con Mercado Pago'
-                  : 'Pasarela de Pago Segura'}
+                  : 'Finalizar Compra'}
             </h2>
           </div>
           <button
@@ -715,7 +843,42 @@ export function CheckoutModal({
               <h3 className="font-display text-3xl font-semibold text-[#1E1B24]">
                 Pedido #{confirmedOrder.orderNumber}
               </h3>
-              <p className="text-sm text-[#5A506B] mt-2 max-w-md mx-auto">
+
+              {/* Prominent Operation Code Box for Tracking */}
+              <div className="mt-4 mx-auto max-w-sm p-3.5 bg-[#FCFAFE] border border-[#E7DCF5] rounded-2xl space-y-1.5">
+                <p className="text-[11px] font-medium uppercase tracking-wider text-[#7852B2]">
+                  Tu código de operación para consultar el pedido
+                </p>
+                <div className="flex items-center justify-center gap-2">
+                  <span className="font-mono text-lg font-bold tracking-wider text-[#1E1B24]">
+                    {confirmedOrder.orderNumber}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      handleCopyText(confirmedOrder.orderNumber, 'code')
+                    }
+                    className="inline-flex items-center gap-1 px-2.5 py-1 bg-white border border-[#E7DCF5] rounded-lg text-[11px] font-medium text-[#1E1B24] cursor-pointer"
+                  >
+                    {copiedField === 'code' ? (
+                      <>
+                        <Check className="w-3 h-3 text-[#2E7D6B]" />
+                        <span>Copiado</span>
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="w-3 h-3 text-[#7852B2]" />
+                        <span>Copiar</span>
+                      </>
+                    )}
+                  </button>
+                </div>
+                <p className="text-[11px] text-[#5A506B]">
+                  Guardá este código para ver el estado en tiempo real o gestionar una cancelación/devolución desde &ldquo;Consultar pedido&rdquo;.
+                </p>
+              </div>
+
+              <p className="text-sm text-[#5A506B] mt-3 max-w-md mx-auto">
                 {confirmedOrder.paymentMethod === 'transfer' ? (
                   <>
                     Recibimos tu comprobante de transferencia por{' '}
@@ -726,27 +889,42 @@ export function CheckoutModal({
                   </>
                 ) : (
                   <>
-                    Recibimos tu solicitud de confección y el resumen de pago por{' '}
+                    Recibimos tu solicitud por{' '}
                     <strong className="font-mono tabular-nums text-[#1E1B24]">
                       {formatCurrency(confirmedOrder.total)}
                     </strong>
-                    . Podés seguir el avance en tiempo real desde Mis Pedidos.
+                    . Podés seguir el avance con tu código de operación sin necesidad de registrarte.
                   </>
                 )}
               </p>
             </div>
 
-            <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-center gap-3 pt-2">
-              <button
-                type="button"
-                onClick={() => {
-                  handleCloseAfterConfirm();
-                  onViewOrders();
-                }}
-                className="px-6 py-3 min-h-[46px] bg-[var(--sk-primary)] hover:bg-[var(--sk-primary-hover)] text-white text-sm font-medium rounded-xl transition-colors cursor-pointer"
-              >
-                Ver estado en Mis Pedidos
-              </button>
+            <div className="flex flex-col sm:flex-row flex-wrap items-stretch sm:items-center justify-center gap-3 pt-2">
+              {onLookupOrder ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const code = confirmedOrder.orderNumber;
+                    handleCloseAfterConfirm();
+                    onLookupOrder(code);
+                  }}
+                  className="inline-flex items-center justify-center gap-2 px-5 py-3 min-h-[46px] bg-[var(--sk-primary)] hover:bg-[var(--sk-primary-hover)] text-white text-sm font-medium rounded-xl transition-colors cursor-pointer"
+                >
+                  <Search className="w-4 h-4" />
+                  <span>Consultar estado del pedido</span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => {
+                    handleCloseAfterConfirm();
+                    onViewOrders();
+                  }}
+                  className="px-6 py-3 min-h-[46px] bg-[var(--sk-primary)] hover:bg-[var(--sk-primary-hover)] text-white text-sm font-medium rounded-xl transition-colors cursor-pointer"
+                >
+                  Ver estado en Mis Pedidos
+                </button>
+              )}
 
               <a
                 href={buildWhatsAppUrl(
@@ -770,7 +948,7 @@ export function CheckoutModal({
 
             <div>
               <p className="text-xs uppercase tracking-wider text-[#5A506B] mb-1">
-                Pedido #{pendingMpOrder.orderNumber} generado
+                Código de operación #{pendingMpOrder.orderNumber}
               </p>
               <h3 className="font-display text-3xl font-semibold text-[#1E1B24]">
                 Total: {formatCurrency(pendingMpOrder.total)}
@@ -798,7 +976,10 @@ export function CheckoutModal({
                   verifyMercadoPagoPayment(
                     pendingMpOrder.orderId,
                     pendingMpOrder.orderNumber,
-                    pendingMpOrder.total
+                    pendingMpOrder.total,
+                    '',
+                    pendingMpOrder.guestAccessKey || '',
+                    Boolean(pendingMpOrder.isGuest)
                   )
                 }
                 className="inline-flex items-center justify-center gap-2 px-5 py-3 min-h-[46px] bg-[var(--sk-primary)] hover:bg-[var(--sk-primary-hover)] text-white text-sm font-medium rounded-xl transition-colors cursor-pointer"
@@ -816,13 +997,18 @@ export function CheckoutModal({
               <button
                 type="button"
                 onClick={() => {
+                  const code = pendingMpOrder.orderNumber;
                   onOrderCompleted();
                   handleCloseAfterConfirm();
-                  onViewOrders();
+                  if (onLookupOrder) {
+                    onLookupOrder(code);
+                  } else {
+                    onViewOrders();
+                  }
                 }}
                 className="px-4 py-3 min-h-[46px] bg-[#FCFAFE] border border-[#E7DCF5] text-xs font-medium text-[#5A506B] rounded-xl cursor-pointer"
               >
-                Ver en Mis Pedidos
+                Consultar pedido
               </button>
             </div>
           </div>
@@ -831,16 +1017,41 @@ export function CheckoutModal({
             onSubmit={handleSubmitOrder}
             className="flex-1 overflow-y-auto p-5 sm:p-6 space-y-6"
           >
-            {/* Section 1: Shipping & Contact */}
+            {/* Express guest purchase banner */}
+            {!user && (
+              <div className="p-3.5 bg-[#F4EFFB] border border-[#E7DCF5] rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 text-xs">
+                <div className="flex items-start gap-2.5">
+                  <UserCheck className="w-4 h-4 text-[#7852B2] shrink-0 mt-0.5" />
+                  <div>
+                    <p className="font-semibold text-[#1E1B24]">
+                      Comprá sin registrarte (solo datos de contacto)
+                    </p>
+                    <p className="text-[#5A506B]">
+                      Al confirmar te damos un código de operación para seguir tu pedido al instante.
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  disabled={signingInGoogle}
+                  onClick={handleOptionalGoogleSignIn}
+                  className="px-3 py-1.5 bg-white border border-[#E7DCF5] hover:border-[#7852B2] text-[11px] font-medium text-[#5A506B] rounded-lg whitespace-nowrap shrink-0 self-start sm:self-center cursor-pointer"
+                >
+                  {signingInGoogle ? 'Conectando...' : 'O ingresar con Google'}
+                </button>
+              </div>
+            )}
+
+            {/* Section 1: Contact Data (+ optional shipping) */}
             <div className="space-y-3">
               <h3 className="text-xs font-semibold uppercase tracking-wider text-[#7852B2]">
-                1. Datos de contacto y envío
+                1. Datos de contacto
               </h3>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block text-xs font-medium text-[#1E1B24] mb-1">
-                    Nombre y apellido
+                    Nombre y apellido *
                   </label>
                   <input
                     type="text"
@@ -854,7 +1065,7 @@ export function CheckoutModal({
                 </div>
                 <div>
                   <label className="block text-xs font-medium text-[#1E1B24] mb-1">
-                    Email
+                    Email de contacto *
                   </label>
                   <input
                     type="email"
@@ -868,7 +1079,7 @@ export function CheckoutModal({
                 </div>
                 <div>
                   <label className="block text-xs font-medium text-[#1E1B24] mb-1">
-                    WhatsApp / Teléfono
+                    WhatsApp / Teléfono *
                   </label>
                   <input
                     type="tel"
@@ -876,21 +1087,20 @@ export function CheckoutModal({
                     maxLength={40}
                     value={customerPhone}
                     onChange={(e) => setCustomerPhone(e.target.value)}
-                    placeholder="+54 9 11 5555-0192"
+                    placeholder="11 5555-0192"
                     className="w-full px-3.5 py-2.5 min-h-[42px] bg-[#FCFAFE] border border-[#E7DCF5] rounded-xl text-sm text-[#1E1B24] focus:outline-none focus:border-[#7852B2]"
                   />
                 </div>
                 <div>
                   <label className="block text-xs font-medium text-[#1E1B24] mb-1">
-                    Ciudad / Provincia
+                    Localidad / Provincia (opcional)
                   </label>
                   <input
                     type="text"
-                    required
                     maxLength={100}
                     value={shippingCity}
                     onChange={(e) => setShippingCity(e.target.value)}
-                    placeholder="Córdoba Capital"
+                    placeholder="Córdoba Capital / Retiro en taller"
                     className="w-full px-3.5 py-2.5 min-h-[42px] bg-[#FCFAFE] border border-[#E7DCF5] rounded-xl text-sm text-[#1E1B24] focus:outline-none focus:border-[#7852B2]"
                   />
                 </div>
@@ -898,15 +1108,14 @@ export function CheckoutModal({
 
               <div>
                 <label className="block text-xs font-medium text-[#1E1B24] mb-1">
-                  Dirección de entrega
+                  Dirección de envío (opcional — coordinable por WhatsApp)
                 </label>
                 <input
                   type="text"
-                  required
                   maxLength={250}
                   value={shippingAddress}
                   onChange={(e) => setShippingAddress(e.target.value)}
-                  placeholder="Calle, número, piso / departamento"
+                  placeholder="Calle, altura o sucursal (podés dejarlo vacío si coordinás luego)"
                   className="w-full px-3.5 py-2.5 min-h-[42px] bg-[#FCFAFE] border border-[#E7DCF5] rounded-xl text-sm text-[#1E1B24] focus:outline-none focus:border-[#7852B2]"
                 />
               </div>
@@ -993,7 +1202,7 @@ export function CheckoutModal({
                           {mpStatus.nickname || 'Mercado Pago'})
                         </p>
                         <p className="text-[#5A506B] leading-relaxed">
-                          Al confirmar, te abrimos Checkout Pro de Mercado Pago para abonar con saldo en cuenta, tarjeta en cuotas o débito de forma automática.
+                          Al confirmar, te abrimos Checkout Pro de Mercado Pago para abonar con saldo en cuenta, tarjeta o débito. Si cancelás el pedido pendiente, la devolución por Mercado Pago es automática.
                         </p>
                       </>
                     ) : (
@@ -1256,11 +1465,9 @@ export function CheckoutModal({
               >
                 {submitting
                   ? 'Procesando pedido...'
-                  : user
-                    ? paymentMethod === 'mercadopago'
-                      ? 'Pagar con Mercado Pago'
-                      : 'Confirmar y enviar pedido'
-                    : 'Continuar con Google y confirmar'}
+                  : paymentMethod === 'mercadopago'
+                    ? 'Pagar con Mercado Pago'
+                    : 'Confirmar pedido'}
               </button>
             </div>
           </form>

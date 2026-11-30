@@ -9,6 +9,11 @@ export type OrderStatus =
 
 export type PaymentMethod = 'card' | 'transfer' | 'cod' | 'mercadopago';
 export type PaymentStatus = 'paid' | 'pending' | 'refunded';
+export type RefundVerificationStatus =
+  | 'none'
+  | 'pending_verification'
+  | 'approved'
+  | 'rejected';
 
 export type AdminRole = 'superadmin' | 'admin';
 export type UserRole = 'superadmin' | 'admin' | 'customer';
@@ -211,6 +216,8 @@ export interface Order {
   customerPhone: string;
   shippingAddress: string;
   shippingCity: string;
+  isGuest?: boolean;
+  guestAccessKey?: string;
   items: OrderItem[];
   subtotal: number;
   shippingCost: number;
@@ -225,6 +232,42 @@ export interface Order {
   mpPaymentMethodType?: string;
   refundId?: string;
   refundStatus?: string;
+  refundVerificationStatus?: RefundVerificationStatus;
+  refundProofUrl?: string;
+  refundBankInfo?: string;
+  refundAdminNote?: string;
+  adminRefundReceiptUrl?: string;
+  refundRequestedAt?: unknown;
+  refundedAt?: unknown;
+  status: OrderStatus;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface OrderTracking {
+  id: string;
+  orderId: string;
+  orderNumber: string;
+  userId: string;
+  isGuest?: boolean;
+  guestVerifyHash?: string;
+  customerFirstName: string;
+  items: OrderItem[];
+  subtotal: number;
+  shippingCost: number;
+  total: number;
+  paymentMethod: PaymentMethod;
+  paymentStatus: PaymentStatus;
+  paymentLast4: string;
+  paymentReference: string;
+  hasTransferReceipt?: boolean;
+  mpPaymentId?: string;
+  mpReceiptUrl?: string;
+  mpPaymentMethodType?: string;
+  refundId?: string;
+  refundStatus?: string;
+  refundVerificationStatus?: RefundVerificationStatus;
+  refundAdminNote?: string;
   refundedAt?: unknown;
   status: OrderStatus;
   createdAt?: unknown;

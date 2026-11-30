@@ -130,13 +130,22 @@
         },
         "shippingAddress": {
           "type": "string",
-          "minLength": 4,
+          "minLength": 0,
           "maxLength": 250
         },
         "shippingCity": {
           "type": "string",
-          "minLength": 2,
+          "minLength": 0,
           "maxLength": 100
+        },
+        "isGuest": {
+          "type": "boolean",
+          "description": "True when the buyer purchased without registering/signing in."
+        },
+        "guestAccessKey": {
+          "type": "string",
+          "maxLength": 128,
+          "description": "SHA-256 verification key derived from operation code + contact email for guest self-service."
         },
         "items": {
           "type": "array",
@@ -196,6 +205,35 @@
           "type": "string",
           "maxLength": 40
         },
+        "refundVerificationStatus": {
+          "type": "string",
+          "enum": ["none", "pending_verification", "approved", "rejected"],
+          "description": "Verification workflow state for non-MP refunds requiring customer receipt confirmation."
+        },
+        "refundProofUrl": {
+          "type": "string",
+          "maxLength": 350000,
+          "description": "Customer-submitted payment receipt image verified prior to manual refund."
+        },
+        "refundBankInfo": {
+          "type": "string",
+          "maxLength": 200,
+          "description": "Customer alias/CBU/CVU destination for transfer refund."
+        },
+        "refundAdminNote": {
+          "type": "string",
+          "maxLength": 300,
+          "description": "Admin verification note on refund approval or rejection."
+        },
+        "adminRefundReceiptUrl": {
+          "type": "string",
+          "maxLength": 350000,
+          "description": "Optional store refund transfer receipt uploaded by admin."
+        },
+        "refundRequestedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
         "refundedAt": {
           "type": "string",
           "format": "date-time"
@@ -221,6 +259,136 @@
         "customerPhone",
         "shippingAddress",
         "shippingCity",
+        "items",
+        "subtotal",
+        "shippingCost",
+        "total",
+        "paymentMethod",
+        "paymentStatus",
+        "paymentLast4",
+        "paymentReference",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "OrderTracking": {
+      "title": "OrderTracking",
+      "description": "Zero-PII order status lookup projection keyed by operation code (SK-...) so guests and customers can track status by code.",
+      "type": "object",
+      "properties": {
+        "orderId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "orderNumber": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 24,
+          "pattern": "^SK-[0-9A-Z]+$"
+        },
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "isGuest": {
+          "type": "boolean"
+        },
+        "guestVerifyHash": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "customerFirstName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 50
+        },
+        "items": {
+          "type": "array"
+        },
+        "subtotal": {
+          "type": "number"
+        },
+        "shippingCost": {
+          "type": "number"
+        },
+        "total": {
+          "type": "number"
+        },
+        "paymentMethod": {
+          "type": "string",
+          "enum": ["card", "transfer", "cod", "mercadopago"]
+        },
+        "paymentStatus": {
+          "type": "string",
+          "enum": ["paid", "pending", "refunded"]
+        },
+        "paymentLast4": {
+          "type": "string",
+          "maxLength": 4
+        },
+        "paymentReference": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 64
+        },
+        "hasTransferReceipt": {
+          "type": "boolean"
+        },
+        "mpPaymentId": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "mpReceiptUrl": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "mpPaymentMethodType": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "refundId": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "refundStatus": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "refundVerificationStatus": {
+          "type": "string",
+          "enum": ["none", "pending_verification", "approved", "rejected"]
+        },
+        "refundAdminNote": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "refundedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["pendiente", "en_confeccion", "enviado", "entregado", "cancelado"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "orderId",
+        "orderNumber",
+        "userId",
+        "customerFirstName",
         "items",
         "subtotal",
         "shippingCost",
@@ -262,12 +430,12 @@
         },
         "city": {
           "type": "string",
-          "minLength": 2,
+          "minLength": 0,
           "maxLength": 100
         },
         "address": {
           "type": "string",
-          "minLength": 4,
+          "minLength": 0,
           "maxLength": 250
         },
         "ordersCount": {
@@ -916,7 +1084,13 @@
       "schema": {
         "$ref": "#/entities/Order"
       },
-      "description": "Private customer orders readable only by the order owner or verified admins."
+      "description": "Private customer and guest orders readable only by the authenticated owner or verified admins."
+    },
+    "/order_tracking/{trackingId}": {
+      "schema": {
+        "$ref": "#/entities/OrderTracking"
+      },
+      "description": "Zero-PII order status lookup projection keyed by operation code (SK-...); single-doc get allowed without listing."
     },
     "/customers/{customerId}": {
       "schema": {

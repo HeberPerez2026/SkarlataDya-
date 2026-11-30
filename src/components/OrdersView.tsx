@@ -18,6 +18,10 @@ import {
   RotateCcw,
   FileImage,
   X,
+  Search,
+  Upload,
+  Clock,
+  CheckCircle2,
 } from 'lucide-react';
 import {
   db,
@@ -30,13 +34,17 @@ import { MercadoPagoPaymentDetail, Order, OrderStatus } from '../types';
 import { formatCurrency } from '../data/starterCatalog';
 import {
   cancelOrderWithRefundAndStockRestore,
+  compressReceiptImageFile,
   fetchMercadoPagoPaymentDetails,
+  getGuestOrderCredentials,
+  submitRefundProofForCancelledOrder,
 } from '../utils/orderActions';
 
 interface OrdersViewProps {
   user: User | null;
   authReady: boolean;
   onGoToCatalog: () => void;
+  onOpenOrderLookup: (initialCode?: string) => void;
 }
 
 const STATUS_LABELS: Record<OrderStatus, { text: string; tone: string }> = {
@@ -51,14 +59,26 @@ export function OrdersView({
   user,
   authReady,
   onGoToCatalog,
+  onOpenOrderLookup,
 }: OrdersViewProps) {
   const [orders, setOrders] = useState<Order[]>([]);
   const [loading, setLoading] = useState(true);
+  const [guestCodeInput, setGuestCodeInput] = useState('');
 
   const [confirmCancelOrder, setConfirmCancelOrder] = useState<Order | null>(
     null
   );
+  const [cancelProofUrl, setCancelProofUrl] = useState('');
+  const [cancelBankInfo, setCancelBankInfo] = useState('');
+  const [uploadingProof, setUploadingProof] = useState(false);
   const [cancellingId, setCancellingId] = useState<string | null>(null);
+
+  const [refundProofModalOrder, setRefundProofModalOrder] =
+    useState<Order | null>(null);
+  const [modalProofUrl, setModalProofUrl] = useState('');
+  const [modalBankInfo, setModalBankInfo] = useState('');
+  const [submittingProof, setSubmittingProof] = useState(false);
+
   const [actionFeedback, setActionFeedback] = useState<{
     type: 'success' | 'error';
     message: string;
@@ -106,6 +126,38 @@ export function OrdersView({
     return () => unsub();
   }, [user, authReady]);
 
+  const handleUploadProof = async (
+    e: React.ChangeEvent<HTMLInputElement>,
+    setter: (val: string) => void
+  ) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (!file.type.startsWith('image/')) {
+      setActionFeedback({
+        type: 'error',
+        message: 'Subí una imagen JPG, PNG o WebP del comprobante.',
+      });
+      return;
+    }
+    setUploadingProof(true);
+    setActionFeedback(null);
+    try {
+      const dataUrl = await compressReceiptImageFile(file);
+      setter(dataUrl);
+    } catch (err) {
+      setActionFeedback({
+        type: 'error',
+        message:
+          err instanceof Error
+            ? err.message
+            : 'No se pudo procesar la imagen del comprobante.',
+      });
+    } finally {
+      setUploadingProof(false);
+      e.target.value = '';
+    }
+  };
+
   const handleConfirmCancel = async () => {
     if (!user || !confirmCancelOrder) return;
     const targetOrder = confirmCancelOrder;
@@ -116,13 +168,19 @@ export function OrdersView({
       const outcome = await cancelOrderWithRefundAndStockRestore({
         order: targetOrder,
         user,
+        refundProofUrl: cancelProofUrl || undefined,
+        refundBankInfo: cancelBankInfo || undefined,
       });
       setConfirmCancelOrder(null);
+      setCancelProofUrl('');
+      setCancelBankInfo('');
       setActionFeedback({
         type: 'success',
         message: outcome.refundedMp
           ? `Pedido #${targetOrder.orderNumber} cancelado. Devolución automática procesada en Mercado Pago${outcome.refundId ? ` (Ref. ${outcome.refundId})` : ''} y stock restaurado.`
-          : `Pedido #${targetOrder.orderNumber} cancelado y stock restaurado correctamente.`,
+          : outcome.awaitingProofVerification
+            ? `Pedido #${targetOrder.orderNumber} cancelado. Tu comprobante fue enviado para verificación y devolución.`
+            : `Pedido #${targetOrder.orderNumber} cancelado y stock restaurado correctamente.`,
       });
     } catch (err) {
       setActionFeedback({
@@ -134,6 +192,39 @@ export function OrdersView({
       });
     } finally {
       setCancellingId(null);
+    }
+  };
+
+  const handleSubmitRefundProofModal = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!refundProofModalOrder) return;
+    setSubmittingProof(true);
+    setActionFeedback(null);
+    try {
+      await submitRefundProofForCancelledOrder({
+        orderId: refundProofModalOrder.id,
+        orderNumber: refundProofModalOrder.orderNumber,
+        refundProofUrl: modalProofUrl,
+        refundBankInfo: modalBankInfo,
+      });
+      setRefundProofModalOrder(null);
+      setModalProofUrl('');
+      setModalBankInfo('');
+      setActionFeedback({
+        type: 'success',
+        message:
+          'Comprobante enviado. El taller lo verificará para completar la devolución del dinero.',
+      });
+    } catch (err) {
+      setActionFeedback({
+        type: 'error',
+        message:
+          err instanceof Error
+            ? err.message
+            : 'No pudimos enviar el comprobante de devolución.',
+      });
+    } finally {
+      setSubmittingProof(false);
     }
   };
 
@@ -182,25 +273,85 @@ export function OrdersView({
     );
   }
 
+  const recentGuestOrders = getGuestOrderCredentials();
+
   if (!user) {
     return (
-      <section className="max-w-xl mx-auto px-4 sm:px-6 py-14">
-        <div className="bg-white border border-[#E7DCF5] rounded-2xl p-8 text-center">
-          <div className="w-12 h-12 rounded-2xl bg-[#F4EFFB] text-[#7852B2] flex items-center justify-center mx-auto mb-4">
-            <Package className="w-6 h-6" />
+      <section className="max-w-2xl mx-auto px-4 sm:px-6 py-12 space-y-6">
+        {/* Instant Guest Order Code Lookup Card */}
+        <div className="bg-white border border-[#E7DCF5] rounded-2xl p-6 sm:p-8 space-y-4">
+          <div className="flex items-start gap-3">
+            <div className="w-11 h-11 rounded-2xl bg-[#F4EFFB] text-[#7852B2] flex items-center justify-center shrink-0">
+              <Search className="w-5 h-5" />
+            </div>
+            <div>
+              <h1 className="font-display text-3xl font-semibold text-[#1E1B24]">
+                Consultar estado de tu pedido
+              </h1>
+              <p className="text-sm text-[#5A506B] mt-1">
+                Si compraste sin registrarte, ingresá tu código de operación (ej: SK-4829A1) para ver el avance o solicitar cancelación/reembolso.
+              </p>
+            </div>
           </div>
-          <h1 className="font-display text-3xl font-semibold text-[#1E1B24] mb-2">
-            Seguí tus pedidos en tiempo real
-          </h1>
-          <p className="text-sm text-[#5A506B] leading-relaxed mb-6">
-            Iniciá sesión con tu cuenta de Google para consultar el avance de confección, tus diseños personalizados y comprobantes de pago.
+
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              onOpenOrderLookup(guestCodeInput);
+            }}
+            className="flex flex-col sm:flex-row gap-2.5"
+          >
+            <input
+              type="text"
+              value={guestCodeInput}
+              onChange={(e) => setGuestCodeInput(e.target.value.toUpperCase())}
+              placeholder="Código de operación (ej: SK-4829A1)"
+              className="flex-1 px-4 py-2.5 min-h-[44px] bg-[#FCFAFE] border border-[#E7DCF5] rounded-xl text-sm font-mono text-[#1E1B24] focus:outline-none focus:border-[#7852B2]"
+            />
+            <button
+              type="submit"
+              className="px-5 py-2.5 min-h-[44px] bg-[var(--sk-primary)] hover:bg-[var(--sk-primary-hover)] text-white text-sm font-medium rounded-xl whitespace-nowrap cursor-pointer"
+            >
+              Consultar por código
+            </button>
+          </form>
+
+          {recentGuestOrders.length > 0 && (
+            <div className="pt-2 border-t border-[#F0EAF7] space-y-2">
+              <p className="text-xs font-medium text-[#5A506B]">
+                Pedidos realizados en este navegador:
+              </p>
+              <div className="flex flex-wrap gap-2">
+                {recentGuestOrders.slice(0, 6).map((entry) => (
+                  <button
+                    key={entry.orderNumber}
+                    type="button"
+                    onClick={() => onOpenOrderLookup(entry.orderNumber)}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-[#F4EFFB] hover:bg-[#EAE1F4] border border-[#E7DCF5] rounded-xl font-mono text-xs font-semibold text-[#7852B2] cursor-pointer"
+                  >
+                    <Package className="w-3.5 h-3.5" />
+                    <span>#{entry.orderNumber}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* Optional Google Login */}
+        <div className="bg-white border border-[#E7DCF5] rounded-2xl p-6 text-center space-y-3">
+          <p className="text-sm font-semibold text-[#1E1B24]">
+            ¿Compraste con tu cuenta de Google?
+          </p>
+          <p className="text-xs text-[#5A506B]">
+            Iniciá sesión para ver el historial completo vinculado a tu cuenta.
           </p>
           <button
             type="button"
             onClick={() => signInWithGoogle()}
-            className="inline-flex items-center justify-center gap-2 px-6 py-3 min-h-[46px] bg-[var(--sk-primary)] hover:bg-[var(--sk-primary-hover)] text-white text-sm font-medium rounded-xl transition-colors cursor-pointer"
+            className="inline-flex items-center justify-center gap-2 px-5 py-2.5 min-h-[42px] bg-[#FCFAFE] hover:bg-[#F4EFFB] border border-[#E7DCF5] text-xs font-medium text-[#1E1B24] rounded-xl transition-colors cursor-pointer"
           >
-            <LogIn className="w-4 h-4" />
+            <LogIn className="w-4 h-4 text-[#7852B2]" />
             <span>Ingresar con Google</span>
           </button>
         </div>
@@ -219,14 +370,24 @@ export function OrdersView({
             Mis Pedidos
           </h1>
         </div>
-        <button
-          type="button"
-          onClick={() => signOutUser()}
-          className="inline-flex items-center gap-2 px-4 py-2 min-h-[42px] bg-white border border-[#E7DCF5] hover:bg-[#F4EFFB] text-xs font-medium text-[#5A506B] rounded-xl transition-colors self-start sm:self-auto cursor-pointer"
-        >
-          <LogOut className="w-4 h-4" />
-          <span>Cerrar sesión</span>
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => onOpenOrderLookup()}
+            className="inline-flex items-center gap-2 px-4 py-2 min-h-[42px] bg-[#F4EFFB] border border-[#E7DCF5] hover:border-[#7852B2] text-xs font-semibold text-[#7852B2] rounded-xl transition-colors cursor-pointer"
+          >
+            <Search className="w-4 h-4" />
+            <span>Consultar por código</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => signOutUser()}
+            className="inline-flex items-center gap-2 px-4 py-2 min-h-[42px] bg-white border border-[#E7DCF5] hover:bg-[#F4EFFB] text-xs font-medium text-[#5A506B] rounded-xl transition-colors cursor-pointer"
+          >
+            <LogOut className="w-4 h-4" />
+            <span>Cerrar sesión</span>
+          </button>
+        </div>
       </div>
 
       {actionFeedback && (
@@ -253,18 +414,27 @@ export function OrdersView({
       {orders.length === 0 ? (
         <div className="bg-white border border-[#E7DCF5] rounded-2xl p-10 text-center">
           <h2 className="font-display text-2xl font-semibold text-[#1E1B24] mb-2">
-            Todavía no realizaste pedidos
+            Todavía no realizaste pedidos con esta cuenta
           </h2>
           <p className="text-sm text-[#5A506B] mb-6">
-            Cuando confirmes tu primera compra, vas a ver aquí cada etapa desde el taller hasta tu domicilio.
+            Podés explorar la tienda o consultar una compra sin registro con tu código de operación.
           </p>
-          <button
-            type="button"
-            onClick={onGoToCatalog}
-            className="px-5 py-2.5 min-h-[44px] bg-[var(--sk-primary)] hover:bg-[var(--sk-primary-hover)] text-white text-sm font-medium rounded-xl transition-colors cursor-pointer"
-          >
-            Explorar catálogo
-          </button>
+          <div className="flex flex-wrap items-center justify-center gap-3">
+            <button
+              type="button"
+              onClick={onGoToCatalog}
+              className="px-5 py-2.5 min-h-[44px] bg-[var(--sk-primary)] hover:bg-[var(--sk-primary-hover)] text-white text-sm font-medium rounded-xl transition-colors cursor-pointer"
+            >
+              Explorar catálogo
+            </button>
+            <button
+              type="button"
+              onClick={() => onOpenOrderLookup()}
+              className="px-5 py-2.5 min-h-[44px] bg-white border border-[#E7DCF5] text-sm font-medium text-[#1E1B24] rounded-xl cursor-pointer"
+            >
+              Consultar por código
+            </button>
+          </div>
         </div>
       ) : (
         <div className="space-y-4">
@@ -281,6 +451,14 @@ export function OrdersView({
                       ? 'Comprobante en revisión por el administrador'
                       : 'A cobrar en entrega';
 
+            const canUploadRefundProof =
+              order.status === 'cancelado' &&
+              order.paymentMethod !== 'mercadopago' &&
+              order.paymentMethod !== 'cod' &&
+              order.paymentStatus !== 'refunded' &&
+              order.refundVerificationStatus !== 'approved' &&
+              order.refundVerificationStatus !== 'pending_verification';
+
             return (
               <article
                 key={order.id}
@@ -292,7 +470,9 @@ export function OrdersView({
                       Pedido #{order.orderNumber}
                     </p>
                     <p className="text-xs text-[#5A506B] mt-0.5">
-                      Envío a {order.shippingAddress}, {order.shippingCity}
+                      {order.shippingAddress || order.shippingCity
+                        ? `Envío a ${[order.shippingAddress, order.shippingCity].filter(Boolean).join(', ')}`
+                        : 'Compra con retiro / entrega a coordinar'}
                     </p>
                   </div>
 
@@ -327,6 +507,50 @@ export function OrdersView({
                     </div>
                   ))}
                 </div>
+
+                {order.refundVerificationStatus === 'pending_verification' && (
+                  <div className="p-3 bg-[#FFF6E5] border border-[#F3D8A4] rounded-xl text-xs text-[#9A5B13] flex items-center gap-2">
+                    <Clock className="w-4 h-4 shrink-0" />
+                    <span>
+                      Comprobante en verificación para liberar la devolución del dinero.
+                    </span>
+                  </div>
+                )}
+
+                {order.refundVerificationStatus === 'approved' && (
+                  <div className="p-3 bg-[#EBF7F0] border border-[#C6E6D4] rounded-xl text-xs text-[#2E7D6B] flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <CheckCircle2 className="w-4 h-4 shrink-0" />
+                      <span>
+                        Devolución aprobada{order.refundId ? ` (#${order.refundId})` : ''}.
+                        {order.refundAdminNote ? ` ${order.refundAdminNote}` : ''}
+                      </span>
+                    </div>
+                    {order.adminRefundReceiptUrl && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setPreviewImageUrl(order.adminRefundReceiptUrl!)
+                        }
+                        className="font-semibold underline cursor-pointer"
+                      >
+                        Ver comprobante de reintegro
+                      </button>
+                    )}
+                  </div>
+                )}
+
+                {order.refundVerificationStatus === 'rejected' && (
+                  <div className="p-3 bg-[#FDF1F4] border border-[#EBC7D3] rounded-xl text-xs text-[#9E2A4D]">
+                    <p className="font-semibold">
+                      Comprobante de devolución observado:
+                    </p>
+                    <p className="mt-0.5">
+                      {order.refundAdminNote ||
+                        'El comprobante no pudo validarse. Subilo nuevamente.'}
+                    </p>
+                  </div>
+                )}
 
                 <div className="pt-3 border-t border-[#F0EAF7] flex flex-wrap items-center justify-between gap-3 text-xs text-[#5A506B]">
                   <span
@@ -376,11 +600,30 @@ export function OrdersView({
                         </button>
                       )}
 
+                    {canUploadRefundProof && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setRefundProofModalOrder(order);
+                          setModalProofUrl(order.transferReceiptUrl || '');
+                          setModalBankInfo(order.refundBankInfo || '');
+                        }}
+                        className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#7852B2] hover:underline cursor-pointer"
+                      >
+                        <Upload className="w-3.5 h-3.5" />
+                        <span>Subir comprobante para devolución</span>
+                      </button>
+                    )}
+
                     {order.status === 'pendiente' && (
                       <button
                         type="button"
                         disabled={cancellingId === order.id}
-                        onClick={() => setConfirmCancelOrder(order)}
+                        onClick={() => {
+                          setConfirmCancelOrder(order);
+                          setCancelProofUrl(order.transferReceiptUrl || '');
+                          setCancelBankInfo('');
+                        }}
                         className="inline-flex items-center gap-1.5 text-xs font-medium text-[#9E2A4D] hover:underline cursor-pointer"
                       >
                         <XCircle className="w-3.5 h-3.5" />
@@ -395,7 +638,7 @@ export function OrdersView({
         </div>
       )}
 
-      {/* Confirmation Modal for Order Cancellation & Automatic Refund */}
+      {/* Confirmation Modal for Order Cancellation & Automatic/Verified Refund */}
       {confirmCancelOrder && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-[#1E1B24]/50 backdrop-blur-sm p-4"
@@ -417,24 +660,66 @@ export function OrdersView({
                   ¿Cancelar pedido #{confirmCancelOrder.orderNumber}?
                 </h2>
                 <p className="text-xs text-[#5A506B] mt-1 leading-relaxed">
-                  {confirmCancelOrder.paymentMethod === 'mercadopago' &&
-                  confirmCancelOrder.paymentStatus === 'paid' ? (
+                  {confirmCancelOrder.paymentMethod === 'mercadopago' ? (
                     <>
                       Esta acción cancelará el pedido, procesará la{' '}
                       <strong className="text-[#1E1B24]">
-                        devolución automática de{' '}
-                        {formatCurrency(confirmCancelOrder.total)}
+                        devolución automática por Mercado Pago (
+                        {formatCurrency(confirmCancelOrder.total)})
                       </strong>{' '}
-                      en tu cuenta de Mercado Pago y devolverá las unidades al stock de la tienda.
+                      si el pago fue acreditado y restaurará el stock en catálogo.
                     </>
                   ) : (
                     <>
-                      Esta acción marcará el pedido como cancelado y devolverá automáticamente los productos al inventario de la tienda.
+                      Esta acción cancelará el pedido y restaurará el stock. Si ya abonaste, adjuntá tu comprobante para que el taller lo verifique antes de emitir la devolución.
                     </>
                   )}
                 </p>
               </div>
             </div>
+
+            {confirmCancelOrder.paymentMethod !== 'mercadopago' &&
+              confirmCancelOrder.paymentMethod !== 'cod' && (
+                <div className="p-3.5 bg-[#FCFAFE] border border-[#E7DCF5] rounded-xl space-y-2.5">
+                  <div>
+                    <label className="block text-[11px] font-medium text-[#1E1B24] mb-1">
+                      Alias o CBU/CVU para recibir la devolución
+                    </label>
+                    <input
+                      type="text"
+                      maxLength={200}
+                      value={cancelBankInfo}
+                      onChange={(e) => setCancelBankInfo(e.target.value)}
+                      placeholder="Ej: mi.alias.mp o CBU 0000..."
+                      className="w-full px-3 py-2 bg-white border border-[#E7DCF5] rounded-lg text-xs text-[#1E1B24]"
+                    />
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <label className="inline-flex items-center gap-1.5 px-3 py-2 bg-white border border-[#E7DCF5] rounded-lg text-xs font-medium text-[#1E1B24] cursor-pointer">
+                      <Upload className="w-3.5 h-3.5 text-[#7852B2]" />
+                      <span>
+                        {uploadingProof
+                          ? 'Subiendo...'
+                          : cancelProofUrl
+                            ? 'Cambiar comprobante'
+                            : 'Adjuntar comprobante de pago'}
+                      </span>
+                      <input
+                        type="file"
+                        accept="image/*"
+                        onChange={(e) => handleUploadProof(e, setCancelProofUrl)}
+                        disabled={uploadingProof}
+                        className="sr-only"
+                      />
+                    </label>
+                    {cancelProofUrl && (
+                      <span className="text-[11px] font-medium text-[#2E7D6B]">
+                        Comprobante listo
+                      </span>
+                    )}
+                  </div>
+                </div>
+              )}
 
             <div className="flex flex-wrap items-center justify-end gap-2.5 pt-2">
               <button
@@ -455,14 +740,91 @@ export function OrdersView({
                 <span>
                   {cancellingId
                     ? 'Procesando devolución...'
-                    : confirmCancelOrder.paymentMethod === 'mercadopago' &&
-                        confirmCancelOrder.paymentStatus === 'paid'
+                    : confirmCancelOrder.paymentMethod === 'mercadopago'
                       ? 'Confirmar cancelación y reembolso'
                       : 'Confirmar cancelación'}
                 </span>
               </button>
             </div>
           </div>
+        </div>
+      )}
+
+      {/* Modal: Upload Proof for Already Cancelled Order */}
+      {refundProofModalOrder && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-[#1E1B24]/50 backdrop-blur-sm p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Adjuntar comprobante para devolución"
+          onClick={() => !submittingProof && setRefundProofModalOrder(null)}
+        >
+          <form
+            onSubmit={handleSubmitRefundProofModal}
+            className="w-full max-w-md bg-white border border-[#E7DCF5] rounded-2xl p-6 space-y-4 shadow-xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <h2 className="font-display text-2xl font-semibold text-[#1E1B24]">
+              Comprobante para devolución #{refundProofModalOrder.orderNumber}
+            </h2>
+            <p className="text-xs text-[#5A506B] leading-relaxed">
+              Adjuntá la captura de tu pago y tu Alias/CBU para que verifiquemos la operación antes de realizar la devolución.
+            </p>
+            <div>
+              <label className="block text-xs font-medium text-[#1E1B24] mb-1">
+                Alias / CBU / CVU de reintegro
+              </label>
+              <input
+                type="text"
+                maxLength={200}
+                value={modalBankInfo}
+                onChange={(e) => setModalBankInfo(e.target.value)}
+                placeholder="Ej: mi.alias.mp o CBU 0000..."
+                className="w-full px-3.5 py-2.5 bg-[#FCFAFE] border border-[#E7DCF5] rounded-xl text-xs text-[#1E1B24]"
+              />
+            </div>
+            <div className="flex flex-wrap items-center gap-3">
+              <label className="inline-flex items-center gap-1.5 px-4 py-2.5 bg-[#FCFAFE] border border-[#E7DCF5] rounded-xl text-xs font-medium text-[#1E1B24] cursor-pointer">
+                <Upload className="w-3.5 h-3.5 text-[#7852B2]" />
+                <span>
+                  {uploadingProof
+                    ? 'Cargando...'
+                    : modalProofUrl
+                      ? 'Cambiar imagen'
+                      : 'Subir comprobante'}
+                </span>
+                <input
+                  type="file"
+                  accept="image/*"
+                  onChange={(e) => handleUploadProof(e, setModalProofUrl)}
+                  disabled={uploadingProof}
+                  className="sr-only"
+                />
+              </label>
+              {modalProofUrl && (
+                <span className="text-xs font-medium text-[#2E7D6B]">
+                  Imagen lista
+                </span>
+              )}
+            </div>
+            <div className="flex items-center justify-end gap-2 pt-2">
+              <button
+                type="button"
+                disabled={submittingProof}
+                onClick={() => setRefundProofModalOrder(null)}
+                className="px-4 py-2 bg-white border border-[#E7DCF5] text-xs font-medium text-[#5A506B] rounded-xl cursor-pointer"
+              >
+                Cancelar
+              </button>
+              <button
+                type="submit"
+                disabled={submittingProof || !modalProofUrl}
+                className="px-4 py-2 bg-[var(--sk-primary)] disabled:bg-[#B8A4CF] text-white text-xs font-semibold rounded-xl cursor-pointer"
+              >
+                {submittingProof ? 'Enviando...' : 'Enviar para verificación'}
+              </button>
+            </div>
+          </form>
         </div>
       )}
 
@@ -598,7 +960,7 @@ export function OrdersView({
           >
             <div className="flex items-center justify-between">
               <p className="text-sm font-semibold text-[#1E1B24]">
-                Comprobante de transferencia
+                Comprobante adjunto
               </p>
               <button
                 type="button"
@@ -610,7 +972,7 @@ export function OrdersView({
             </div>
             <img
               src={previewImageUrl}
-              alt="Comprobante de transferencia bancaria"
+              alt="Comprobante de transferencia o devolución"
               className="w-full max-h-[70vh] object-contain rounded-xl border border-[#E7DCF5]"
             />
           </div>

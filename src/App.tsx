@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { CSSProperties, useEffect, useMemo, useState } from 'react';
+import { CSSProperties, useEffect, useMemo, useRef, useState } from 'react';
 import { onAuthStateChanged, User } from 'firebase/auth';
 import {
   collection,
@@ -53,6 +53,7 @@ import { ProductModal } from './components/ProductModal';
 import { ProductEditorModal } from './components/ProductEditorModal';
 import { CartDrawer } from './components/CartDrawer';
 import { CheckoutModal } from './components/CheckoutModal';
+import { OrderLookupModal } from './components/OrderLookupModal';
 import { OrdersView } from './components/OrdersView';
 import { AdminDashboard } from './components/AdminDashboard';
 import {
@@ -93,6 +94,10 @@ function StorefrontApp() {
   }>({ open: false, product: null });
   const [isCartOpen, setIsCartOpen] = useState(false);
   const [isCheckoutOpen, setIsCheckoutOpen] = useState(false);
+  const [orderLookupState, setOrderLookupState] = useState<{
+    open: boolean;
+    initialCode: string;
+  }>({ open: false, initialCode: '' });
 
   const [cart, setCart] = useState<CartItem[]>(() => {
     try {
@@ -104,6 +109,7 @@ function StorefrontApp() {
   });
 
   const canEdit = userRole === 'admin' || userRole === 'superadmin';
+  const prevAuthUidRef = useRef<string | null>(null);
 
   // Persist cart locally
   useEffect(() => {
@@ -118,6 +124,22 @@ function StorefrontApp() {
   useEffect(() => {
     testConnection();
     const unsubAuth = onAuthStateChanged(auth, async (currentUser) => {
+      const prevUid = prevAuthUidRef.current;
+      const nextUid = currentUser?.uid || null;
+
+      if (prevUid !== nextUid) {
+        prevAuthUidRef.current = nextUid;
+        setEditMode(false);
+        setSelectedProduct(null);
+        setEditingProductModal({ open: false, product: null });
+        setIsCheckoutOpen(false);
+        setOrderLookupState({ open: false, initialCode: '' });
+        setSaveFeedback('');
+        if (prevUid !== null && nextUid !== null) {
+          setCart([]);
+        }
+      }
+
       setUser(currentUser);
       setAuthReady(true);
       setRoleReady(false);
@@ -130,6 +152,13 @@ function StorefrontApp() {
     });
     return () => unsubAuth();
   }, []);
+
+  // Keep draftConfig synchronized with publishedConfig whenever not actively editing
+  useEffect(() => {
+    if (!editMode) {
+      setDraftConfig(publishedConfig);
+    }
+  }, [editMode, publishedConfig]);
 
   // Real-time live storefront configuration subscription (/site_config/main)
   useEffect(() => {
@@ -554,6 +583,9 @@ function StorefrontApp() {
         onNavigate={handleNavigate}
         cartCount={totalCartCount}
         onOpenCart={() => setIsCartOpen(true)}
+        onOpenOrderLookup={() =>
+          setOrderLookupState({ open: true, initialCode: '' })
+        }
         canEdit={canEdit}
         editMode={editMode}
         onToggleEditMode={handleToggleEditMode}
@@ -620,6 +652,9 @@ function StorefrontApp() {
             user={user}
             authReady={authReady}
             onGoToCatalog={() => handleNavigate('store', 'catalogo')}
+            onOpenOrderLookup={(initialCode) =>
+              setOrderLookupState({ open: true, initialCode: initialCode || '' })
+            }
           />
         )}
 
@@ -770,6 +805,18 @@ function StorefrontApp() {
         brandName={activeSiteConfig.brandName}
         onOrderCompleted={() => setCart([])}
         onViewOrders={() => handleNavigate('orders')}
+        onLookupOrder={(orderCode) =>
+          setOrderLookupState({ open: true, initialCode: orderCode })
+        }
+      />
+
+      <OrderLookupModal
+        isOpen={orderLookupState.open}
+        onClose={() => setOrderLookupState({ open: false, initialCode: '' })}
+        initialCode={orderLookupState.initialCode}
+        user={user}
+        whatsappNumber={activeSiteConfig.texts.whatsappNumber}
+        brandName={activeSiteConfig.brandName}
       />
     </div>
   );

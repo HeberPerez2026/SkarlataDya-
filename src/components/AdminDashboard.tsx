@@ -1,9 +1,11 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { User } from 'firebase/auth';
 import {
   collection,
   deleteDoc,
   doc,
+  getDoc,
+  getDocs,
   onSnapshot,
   orderBy,
   query,
@@ -43,6 +45,8 @@ import {
   CheckCircle2,
   X,
   PlayCircle,
+  Clock,
+  Upload,
 } from 'lucide-react';
 import {
   db,
@@ -65,6 +69,7 @@ import {
   SiteConfig,
   UserRole,
 } from '../types';
+import { DEFAULT_SITE_CONFIG } from '../data/defaultSiteConfig';
 import { formatCurrency, buildWhatsAppUrl } from '../data/starterCatalog';
 import { SafeImage } from './SafeImage';
 import {
@@ -72,7 +77,9 @@ import {
   SiteConfigEditorContent,
 } from './LiveSiteEditor';
 import {
+  adminVerifyAndCompleteManualRefund,
   cancelOrderWithRefundAndStockRestore,
+  compressReceiptImageFile,
   fetchMercadoPagoPaymentDetails,
 } from '../utils/orderActions';
 import { AdminWorkshopsTab } from './AdminWorkshopsTab';
@@ -178,6 +185,19 @@ export function AdminDashboard({
     null
   );
   const [processingOrderCancel, setProcessingOrderCancel] = useState(false);
+  const [markManualRefundVerifiedOnCancel, setMarkManualRefundVerifiedOnCancel] =
+    useState(false);
+  const [cancelRefundRef, setCancelRefundRef] = useState('');
+  const [cancelRefundNote, setCancelRefundNote] = useState('');
+
+  const [verifyRefundModalOrder, setVerifyRefundModalOrder] =
+    useState<Order | null>(null);
+  const [verifyRefundRef, setVerifyRefundRef] = useState('');
+  const [verifyRefundNote, setVerifyRefundNote] = useState('');
+  const [verifyAdminReceiptUrl, setVerifyAdminReceiptUrl] = useState('');
+  const [uploadingRefundReceipt, setUploadingRefundReceipt] = useState(false);
+  const [processingRefundVerify, setProcessingRefundVerify] = useState(false);
+
   const [confirmTransferOrder, setConfirmTransferOrder] =
     useState<Order | null>(null);
   const [confirmingTransfer, setConfirmingTransfer] = useState(false);
@@ -201,12 +221,46 @@ export function AdminDashboard({
     null
   );
 
-  // Superadmin Invite Form state
+  // Superadmin Invite Form & Database Reset state
   const [inviteEmail, setInviteEmail] = useState('');
   const [inviteName, setInviteName] = useState('');
   const [inviteRole, setInviteRole] = useState<AdminRole>('admin');
+  const [clearDataOnInvite, setClearDataOnInvite] = useState(true);
   const [creatingInvite, setCreatingInvite] = useState(false);
   const [inviteFeedback, setInviteFeedback] = useState('');
+  const [confirmWipeStore, setConfirmWipeStore] = useState(false);
+  const [wipingStore, setWipingStore] = useState(false);
+
+  // Ensure switching between Google/Admin accounts resets any cached local UI states
+  const prevAdminUidRef = useRef<string | null>(null);
+  useEffect(() => {
+    const currentUid = user?.uid || null;
+    if (prevAdminUidRef.current !== currentUid) {
+      prevAdminUidRef.current = currentUid;
+      setProducts([]);
+      setOrders([]);
+      setCustomers([]);
+      setAdmins([]);
+      setAdminInvites([]);
+      setMpStatus(null);
+      setMpFeedback('');
+      setOrderActionFeedback(null);
+      setInviteFeedback('');
+      setProductSearch('');
+      setOrderSearch('');
+      setCustomerSearch('');
+      setExpandedOrderId(null);
+      setConfirmCancelOrder(null);
+      setVerifyRefundModalOrder(null);
+      setConfirmTransferOrder(null);
+      setConfirmDeleteOrder(null);
+      setConfirmClearAllOrders(false);
+      setConfirmCustomerDelete(null);
+      setMpReceiptModal(null);
+      setTransferPreviewUrl(null);
+      setConfirmWipeStore(false);
+    }
+  }, [user?.uid]);
 
   // Attach real-time Firestore listeners once admin verified
   useEffect(() => {
@@ -607,14 +661,27 @@ export function AdminDashboard({
     nextStatus: OrderStatus
   ) => {
     if (nextStatus === 'cancelado' && order.status !== 'cancelado') {
+      setMarkManualRefundVerifiedOnCancel(false);
+      setCancelRefundRef('');
+      setCancelRefundNote('');
       setConfirmCancelOrder(order);
       return;
     }
     try {
-      await updateDoc(doc(db, 'orders', order.id), {
+      const batch = writeBatch(db);
+      batch.update(doc(db, 'orders', order.id), {
         status: nextStatus,
         updatedAt: serverTimestamp(),
       });
+      const trackingRef = doc(db, 'order_tracking', order.orderNumber);
+      const trackingSnap = await getDoc(trackingRef);
+      if (trackingSnap.exists()) {
+        batch.update(trackingRef, {
+          status: nextStatus,
+          updatedAt: serverTimestamp(),
+        });
+      }
+      await batch.commit();
     } catch (err) {
       handleFirestoreError(err, OperationType.UPDATE, `orders/${order.id}`);
     }
@@ -630,12 +697,39 @@ export function AdminDashboard({
         order: target,
         user,
       });
+
+      const hasExistingProof = Boolean(
+        target.refundProofUrl || target.transferReceiptUrl
+      );
+      let manualRefundApproved = false;
+      if (
+        !outcome.refundedMp &&
+        target.paymentMethod !== 'mercadopago' &&
+        target.paymentMethod !== 'cod' &&
+        target.paymentStatus !== 'refunded' &&
+        hasExistingProof &&
+        markManualRefundVerifiedOnCancel
+      ) {
+        await adminVerifyAndCompleteManualRefund({
+          order: { ...target, status: 'cancelado' },
+          decision: 'approved',
+          adminNote: cancelRefundNote,
+          refundReference: cancelRefundRef,
+        });
+        manualRefundApproved = true;
+      }
+
       setConfirmCancelOrder(null);
+      setMarkManualRefundVerifiedOnCancel(false);
+      setCancelRefundRef('');
+      setCancelRefundNote('');
       setOrderActionFeedback({
         type: 'success',
         message: outcome.refundedMp
-          ? `Pedido #${target.orderNumber} cancelado. Dinero devuelto por Mercado Pago${outcome.refundId ? ` (Ref. ${outcome.refundId})` : ''} y stock restaurado.`
-          : `Pedido #${target.orderNumber} cancelado y stock restaurado al inventario.`,
+          ? `Pedido #${target.orderNumber} cancelado. Dinero devuelto automáticamente por Mercado Pago${outcome.refundId ? ` (Ref. ${outcome.refundId})` : ''} y stock restaurado.`
+          : manualRefundApproved
+            ? `Pedido #${target.orderNumber} cancelado, comprobante verificado y devolución registrada. Stock restaurado.`
+            : `Pedido #${target.orderNumber} cancelado y stock restaurado al inventario.`,
       });
     } catch (err) {
       setOrderActionFeedback({
@@ -650,17 +744,102 @@ export function AdminDashboard({
     }
   };
 
+  const handleOpenVerifyRefundModal = (order: Order) => {
+    setVerifyRefundModalOrder(order);
+    setVerifyRefundRef(order.refundId || '');
+    setVerifyRefundNote(order.refundAdminNote || '');
+    setVerifyAdminReceiptUrl(order.adminRefundReceiptUrl || '');
+  };
+
+  const handleUploadAdminRefundReceipt = async (
+    e: React.ChangeEvent<HTMLInputElement>
+  ) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (!file.type.startsWith('image/')) {
+      setOrderActionFeedback({
+        type: 'error',
+        message: 'Subí una imagen JPG, PNG o WebP del comprobante de reintegro.',
+      });
+      return;
+    }
+    setUploadingRefundReceipt(true);
+    try {
+      const dataUrl = await compressReceiptImageFile(file);
+      setVerifyAdminReceiptUrl(dataUrl);
+    } catch (err) {
+      setOrderActionFeedback({
+        type: 'error',
+        message:
+          err instanceof Error
+            ? err.message
+            : 'No se pudo procesar la imagen del comprobante.',
+      });
+    } finally {
+      setUploadingRefundReceipt(false);
+      e.target.value = '';
+    }
+  };
+
+  const handleSubmitVerifyRefundDecision = async (
+    decision: 'approved' | 'rejected'
+  ) => {
+    if (!verifyRefundModalOrder) return;
+    setProcessingRefundVerify(true);
+    setOrderActionFeedback(null);
+    try {
+      await adminVerifyAndCompleteManualRefund({
+        order: verifyRefundModalOrder,
+        decision,
+        adminNote: verifyRefundNote,
+        adminRefundReceiptUrl: verifyAdminReceiptUrl,
+        refundReference: verifyRefundRef,
+      });
+      setOrderActionFeedback({
+        type: 'success',
+        message:
+          decision === 'approved'
+            ? `Comprobante de #${verifyRefundModalOrder.orderNumber} verificado y devolución marcada como realizada.`
+            : `Comprobante de #${verifyRefundModalOrder.orderNumber} observado/rechazado. El cliente podrá subir otro comprobante.`,
+      });
+      setVerifyRefundModalOrder(null);
+    } catch (err) {
+      setOrderActionFeedback({
+        type: 'error',
+        message:
+          err instanceof Error
+            ? err.message
+            : 'No pudimos actualizar la verificación del comprobante.',
+      });
+    } finally {
+      setProcessingRefundVerify(false);
+    }
+  };
+
   const handleConfirmTransferPayment = async () => {
     if (!confirmTransferOrder) return;
     const target = confirmTransferOrder;
     setConfirmingTransfer(true);
     setOrderActionFeedback(null);
     try {
-      await updateDoc(doc(db, 'orders', target.id), {
+      const nextStatus =
+        target.status === 'pendiente' ? 'en_confeccion' : target.status;
+      const batch = writeBatch(db);
+      batch.update(doc(db, 'orders', target.id), {
         paymentStatus: 'paid',
-        status: target.status === 'pendiente' ? 'en_confeccion' : target.status,
+        status: nextStatus,
         updatedAt: serverTimestamp(),
       });
+      const trackingRef = doc(db, 'order_tracking', target.orderNumber);
+      const trackingSnap = await getDoc(trackingRef);
+      if (trackingSnap.exists()) {
+        batch.update(trackingRef, {
+          paymentStatus: 'paid',
+          status: nextStatus,
+          updatedAt: serverTimestamp(),
+        });
+      }
+      await batch.commit();
       setConfirmTransferOrder(null);
       setOrderActionFeedback({
         type: 'success',
@@ -710,7 +889,10 @@ export function AdminDashboard({
     if (!confirmDeleteOrder) return;
     setDeletingOrders(true);
     try {
-      await deleteDoc(doc(db, 'orders', confirmDeleteOrder.id));
+      const batch = writeBatch(db);
+      batch.delete(doc(db, 'orders', confirmDeleteOrder.id));
+      batch.delete(doc(db, 'order_tracking', confirmDeleteOrder.orderNumber));
+      await batch.commit();
       setOrderActionFeedback({
         type: 'success',
         message: `Pedido #${confirmDeleteOrder.orderNumber} eliminado del historial.`,
@@ -731,11 +913,14 @@ export function AdminDashboard({
     if (orders.length === 0) return;
     setDeletingOrders(true);
     try {
-      const chunkSize = 400;
+      const chunkSize = 200;
       for (let i = 0; i < orders.length; i += chunkSize) {
         const batch = writeBatch(db);
         for (const o of orders.slice(i, i + chunkSize)) {
           batch.delete(doc(db, 'orders', o.id));
+          if (o.orderNumber) {
+            batch.delete(doc(db, 'order_tracking', o.orderNumber));
+          }
         }
         await batch.commit();
       }
@@ -757,11 +942,14 @@ export function AdminDashboard({
     setDeletingCustomer(true);
     try {
       const customerOrders = orders.filter((o) => o.userId === customer.uid);
-      const chunkSize = 400;
+      const chunkSize = 200;
       for (let i = 0; i < customerOrders.length; i += chunkSize) {
         const batch = writeBatch(db);
         for (const o of customerOrders.slice(i, i + chunkSize)) {
           batch.delete(doc(db, 'orders', o.id));
+          if (o.orderNumber) {
+            batch.delete(doc(db, 'order_tracking', o.orderNumber));
+          }
         }
         await batch.commit();
       }
@@ -806,6 +994,89 @@ export function AdminDashboard({
     }
   };
 
+  // Wipe all store data so any new admin account starts 100% empty
+  const clearEntireStoreDatabase = async () => {
+    if (!user || !isSuperAdmin) return;
+    const collectionsToClear = [
+      'products',
+      'orders',
+      'customers',
+      'workshops',
+      'workshop_secrets',
+      'workshop_orders',
+      'workshop_enrollments',
+      'workshop_memberships',
+    ] as const;
+
+    const refsToDelete: ReturnType<typeof doc>[] = [];
+    for (const colName of collectionsToClear) {
+      const snap = await getDocs(collection(db, colName));
+      for (const d of snap.docs) {
+        refsToDelete.push(d.ref);
+        if (colName === 'orders') {
+          const orderNum = d.data()?.orderNumber;
+          if (typeof orderNum === 'string' && /^SK-[0-9A-Z]+$/.test(orderNum)) {
+            refsToDelete.push(doc(db, 'order_tracking', orderNum));
+          }
+        }
+      }
+    }
+
+    const chunkSize = 400;
+    for (let i = 0; i < refsToDelete.length; i += chunkSize) {
+      const batch = writeBatch(db);
+      for (const ref of refsToDelete.slice(i, i + chunkSize)) {
+        batch.delete(ref);
+      }
+      await batch.commit();
+    }
+
+    try {
+      await deleteDoc(doc(db, 'integrations', 'mercadopago'));
+    } catch {
+      // Ignore if integration doc did not exist
+    }
+
+    try {
+      const idToken = await user.getIdToken();
+      await fetch('/api/mercadopago/oauth/disconnect', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${idToken}` },
+      });
+    } catch {
+      // Ignore offline/transient error
+    }
+
+    await setDoc(doc(db, 'site_config', 'main'), {
+      ...DEFAULT_SITE_CONFIG,
+      mpConnected: false,
+      mpNickname: '',
+      mpSellerId: '',
+      updatedBy: user.uid,
+      updatedAt: serverTimestamp(),
+    });
+
+    onResetSiteConfig();
+    await refreshMpStatus();
+  };
+
+  const handleConfirmWipeEntireStore = async () => {
+    if (!user || !isSuperAdmin) return;
+    setWipingStore(true);
+    setInviteFeedback('');
+    try {
+      await clearEntireStoreDatabase();
+      setConfirmWipeStore(false);
+      setInviteFeedback(
+        'Base de datos vaciada por completo. Productos, pedidos, clientes, capacitaciones y Mercado Pago quedaron en 0.'
+      );
+    } catch (err) {
+      handleFirestoreError(err, OperationType.DELETE, 'site_config/main');
+    } finally {
+      setWipingStore(false);
+    }
+  };
+
   // Superadmin Team & Invites Actions
   const handleCreateAdminInvite = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -818,6 +1089,11 @@ export function AdminDashboard({
     setCreatingInvite(true);
     setInviteFeedback('');
     try {
+      const shouldWipePrevData = clearDataOnInvite;
+      if (shouldWipePrevData) {
+        await clearEntireStoreDatabase();
+      }
+
       const existingInvite = adminInvites.find(
         (inv) => inv.email.toLowerCase() === cleanEmail
       );
@@ -829,7 +1105,11 @@ export function AdminDashboard({
           active: true,
           updatedAt: serverTimestamp(),
         });
-        setInviteFeedback(`Invitación actualizada para ${cleanEmail}.`);
+        setInviteFeedback(
+          shouldWipePrevData
+            ? `Invitación actualizada para ${cleanEmail} y base de datos vaciada (cuenta lista para comenzar 100% vacía).`
+            : `Invitación actualizada para ${cleanEmail}.`
+        );
       } else {
         const ref = doc(collection(db, 'admin_invites'));
         await setDoc(ref, {
@@ -841,7 +1121,11 @@ export function AdminDashboard({
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
         });
-        setInviteFeedback(`Cuenta autorizada para ${cleanEmail}.`);
+        setInviteFeedback(
+          shouldWipePrevData
+            ? `Cuenta autorizada para ${cleanEmail} con base de datos vaciada (comienza 100% vacía).`
+            : `Cuenta autorizada para ${cleanEmail}.`
+        );
       }
 
       setInviteEmail('');
@@ -1786,6 +2070,15 @@ export function AdminDashboard({
                   order.paymentMethod === 'transfer' &&
                   order.paymentStatus === 'pending' &&
                   order.status !== 'cancelado';
+                const isRefundProofPending =
+                  order.refundVerificationStatus === 'pending_verification';
+                const canReviewRefund =
+                  order.paymentMethod !== 'mercadopago' &&
+                  order.paymentMethod !== 'cod' &&
+                  order.paymentStatus !== 'refunded' &&
+                  (order.status === 'cancelado' ||
+                    isRefundProofPending ||
+                    order.refundVerificationStatus === 'rejected');
 
                 return (
                   <div
@@ -1804,9 +2097,24 @@ export function AdminDashboard({
                           <p className="font-mono text-sm font-semibold text-[var(--sk-text)]">
                             #{order.orderNumber} · {order.customerName}
                           </p>
+                          {order.isGuest && (
+                            <span className="px-2 py-0.5 rounded-lg bg-[#F4EFFB] border border-[#E7DCF5] text-[10px] font-semibold text-[#7852B2]">
+                              Sin registro
+                            </span>
+                          )}
                           {isTransferPending && (
                             <span className="px-2 py-0.5 rounded-lg bg-[#FFF6E5] border border-[#F3D8A4] text-[10px] font-semibold text-[#9A5B13]">
                               Transferencia por confirmar
+                            </span>
+                          )}
+                          {isRefundProofPending && (
+                            <span className="px-2 py-0.5 rounded-lg bg-[#FFF6E5] border border-[#F3D8A4] text-[10px] font-semibold text-[#9A5B13]">
+                              Devolución por verificar comprobante
+                            </span>
+                          )}
+                          {order.refundVerificationStatus === 'rejected' && (
+                            <span className="px-2 py-0.5 rounded-lg bg-[#FDF1F4] border border-[#EBC7D3] text-[10px] font-semibold text-[#9E2A4D]">
+                              Comprobante rechazado
                             </span>
                           )}
                           {order.paymentStatus === 'refunded' && (
@@ -1816,7 +2124,8 @@ export function AdminDashboard({
                           )}
                         </div>
                         <p className="text-xs text-[var(--sk-muted)] mt-0.5 truncate">
-                          {order.shippingCity} · {order.items.length}{' '}
+                          {order.shippingCity || 'Retiro / envío a coordinar'} ·{' '}
+                          {order.items.length}{' '}
                           {order.items.length === 1 ? 'ítem' : 'ítems'} ·{' '}
                           <span className="font-mono tabular-nums font-medium text-[var(--sk-text)]">
                             {formatCurrency(order.total)}
@@ -1865,7 +2174,11 @@ export function AdminDashboard({
                             <p>{order.customerEmail}</p>
                             <p>{order.customerPhone}</p>
                             <p>
-                              {order.shippingAddress}, {order.shippingCity}
+                              {order.shippingAddress || order.shippingCity
+                                ? [order.shippingAddress, order.shippingCity]
+                                    .filter(Boolean)
+                                    .join(', ')
+                                : 'Retiro o entrega a coordinar por contacto'}
                             </p>
                           </div>
                           <div>
@@ -1907,10 +2220,10 @@ export function AdminDashboard({
                                 />
                                 <div>
                                   <p className="font-semibold text-[var(--sk-text)]">
-                                    Comprobante de transferencia recibido
+                                    Comprobante de pago recibido
                                   </p>
                                   <p className="text-[11px] text-[var(--sk-muted)]">
-                                    Verificá la acreditación antes de habilitar el envío.
+                                    Verificá la acreditación antes de habilitar el envío o aprobar devolución.
                                   </p>
                                 </div>
                               </div>
@@ -1928,6 +2241,76 @@ export function AdminDashboard({
                               </button>
                             </div>
                           )}
+
+                        {(order.refundVerificationStatus &&
+                          order.refundVerificationStatus !== 'none') ||
+                        order.refundProofUrl ? (
+                          <div
+                            className={`p-3 rounded-xl border space-y-2 ${
+                              order.refundVerificationStatus === 'approved'
+                                ? 'bg-[#EBF7F0] border-[#C6E6D4] text-[#2E7D6B]'
+                                : order.refundVerificationStatus === 'rejected'
+                                  ? 'bg-[#FDF1F4] border-[#EBC7D3] text-[#9E2A4D]'
+                                  : 'bg-[#FFF6E5] border-[#F3D8A4] text-[#9A5B13]'
+                            }`}
+                          >
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <div className="flex items-center gap-2 font-semibold">
+                                {order.refundVerificationStatus === 'approved' ? (
+                                  <CheckCircle2 className="w-4 h-4 shrink-0" />
+                                ) : (
+                                  <Clock className="w-4 h-4 shrink-0" />
+                                )}
+                                <span>
+                                  {order.refundVerificationStatus === 'approved'
+                                    ? `Devolución verificada y aprobada${order.refundId ? ` (#${order.refundId})` : ''}`
+                                    : order.refundVerificationStatus === 'rejected'
+                                      ? 'Comprobante de devolución rechazado'
+                                      : 'Solicitud de devolución pendiente de verificación'}
+                                </span>
+                              </div>
+                              {order.refundProofUrl && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setTransferPreviewUrl(order.refundProofUrl!)
+                                  }
+                                  className="inline-flex items-center gap-1 px-2.5 py-1 bg-white/80 rounded-lg text-[11px] font-semibold cursor-pointer"
+                                >
+                                  <FileImage className="w-3 h-3" />
+                                  <span>Ver comprobante cliente</span>
+                                </button>
+                              )}
+                            </div>
+                            {order.refundBankInfo && (
+                              <p className="text-[11px]">
+                                Alias / CBU de reintegro:{' '}
+                                <strong className="font-mono">
+                                  {order.refundBankInfo}
+                                </strong>
+                              </p>
+                            )}
+                            {order.refundAdminNote && (
+                              <p className="text-[11px]">
+                                Nota: {order.refundAdminNote}
+                              </p>
+                            )}
+                            {order.adminRefundReceiptUrl && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setTransferPreviewUrl(
+                                    order.adminRefundReceiptUrl!
+                                  )
+                                }
+                                className="inline-flex items-center gap-1 text-[11px] font-semibold underline cursor-pointer"
+                              >
+                                <FileImage className="w-3 h-3" />
+                                <span>Ver comprobante de reintegro enviado</span>
+                              </button>
+                            )}
+                          </div>
+                        ) : null}
 
                         <div className="bg-[var(--sk-canvas)] border border-[var(--sk-border)] rounded-xl p-3 space-y-2">
                           <p className="font-semibold text-[var(--sk-text)]">
@@ -1974,6 +2357,23 @@ export function AdminDashboard({
                               </button>
                             )}
 
+                            {canReviewRefund && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  handleOpenVerifyRefundModal(order)
+                                }
+                                className="inline-flex items-center gap-1.5 px-3.5 py-2 min-h-[38px] bg-[#7852B2] hover:opacity-90 text-white rounded-xl text-xs font-semibold cursor-pointer"
+                              >
+                                <CheckCircle2 className="w-3.5 h-3.5" />
+                                <span>
+                                  {isRefundProofPending
+                                    ? 'Verificar comprobante y devolver dinero'
+                                    : 'Registrar devolución con comprobante'}
+                                </span>
+                              </button>
+                            )}
+
                             {order.paymentMethod === 'mercadopago' &&
                               (order.paymentStatus === 'paid' ||
                                 order.paymentStatus === 'refunded' ||
@@ -1991,15 +2391,21 @@ export function AdminDashboard({
                             {order.status !== 'cancelado' && (
                               <button
                                 type="button"
-                                onClick={() => setConfirmCancelOrder(order)}
+                                onClick={() => {
+                                  setMarkManualRefundVerifiedOnCancel(false);
+                                  setCancelRefundRef('');
+                                  setCancelRefundNote('');
+                                  setConfirmCancelOrder(order);
+                                }}
                                 className="inline-flex items-center gap-1.5 px-3.5 py-2 min-h-[38px] bg-[#FDF1F4] border border-[#EBC7D3] text-[#9E2A4D] rounded-xl text-xs font-semibold cursor-pointer"
                               >
                                 <RotateCcw className="w-3.5 h-3.5" />
                                 <span>
-                                  {order.paymentMethod === 'mercadopago' &&
-                                  order.paymentStatus === 'paid'
-                                    ? 'Cancelar y devolver dinero'
-                                    : 'Cancelar pedido'}
+                                  {order.paymentMethod === 'mercadopago'
+                                    ? 'Cancelar y devolver automático MP'
+                                    : order.paymentMethod !== 'cod'
+                                      ? 'Cancelar y gestionar devolución'
+                                      : 'Cancelar pedido'}
                                 </span>
                               </button>
                             )}
@@ -2255,6 +2661,18 @@ export function AdminDashboard({
                 </select>
               </div>
 
+              <label className="flex items-start gap-2.5 p-3 bg-[var(--sk-canvas)] border border-[var(--sk-border)] rounded-xl cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={clearDataOnInvite}
+                  onChange={(e) => setClearDataOnInvite(e.target.checked)}
+                  className="mt-0.5 rounded accent-[var(--sk-primary)]"
+                />
+                <span className="text-xs text-[var(--sk-text)] leading-relaxed">
+                  <strong>Comenzar cuenta 100% vacía:</strong> vaciar productos, pedidos, clientes, capacitaciones y vinculaciones previas al autorizar este admin.
+                </span>
+              </label>
+
               {inviteFeedback && (
                 <p className="text-xs font-medium text-[var(--sk-mint)]">
                   {inviteFeedback}
@@ -2272,6 +2690,23 @@ export function AdminDashboard({
                 </span>
               </button>
             </form>
+
+            <div className="pt-4 border-t border-[var(--sk-border)] space-y-2">
+              <p className="text-xs font-semibold text-[var(--sk-text)]">
+                Reiniciar tienda y base de datos
+              </p>
+              <p className="text-[11px] text-[var(--sk-muted)] leading-relaxed">
+                Si quedaron datos de otra cuenta (productos: {products.length}, pedidos: {orders.length}, clientes: {customers.length}), podés vaciar todo ahora para dejar el proyecto completamente en cero.
+              </p>
+              <button
+                type="button"
+                onClick={() => setConfirmWipeStore(true)}
+                className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 min-h-[40px] bg-[#FDF1F4] border border-[#EBC7D3] hover:opacity-90 text-[#9E2A4D] text-xs font-semibold rounded-xl cursor-pointer"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                <span>Vaciar toda la base de datos (comenzar 100% vacío)</span>
+              </button>
+            </div>
           </div>
 
           {/* Active Admins & Pending Invites */}
@@ -2387,7 +2822,7 @@ export function AdminDashboard({
         </div>
       )}
 
-      {/* MODAL: Admin Confirm Order Cancellation & Auto-Refund */}
+      {/* MODAL: Admin Confirm Order Cancellation & Auto/Verified Refund */}
       {confirmCancelOrder && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-[#1E1B24]/50 backdrop-blur-sm p-4"
@@ -2409,19 +2844,18 @@ export function AdminDashboard({
                   ¿Cancelar pedido #{confirmCancelOrder.orderNumber}?
                 </h2>
                 <p className="text-xs text-[#5A506B] mt-1 leading-relaxed">
-                  {confirmCancelOrder.paymentMethod === 'mercadopago' &&
-                  confirmCancelOrder.paymentStatus === 'paid' ? (
+                  {confirmCancelOrder.paymentMethod === 'mercadopago' ? (
                     <>
                       Se cancelará el pedido de{' '}
                       <strong className="text-[#1E1B24]">
                         {confirmCancelOrder.customerName}
                       </strong>
-                      , se emitirá una{' '}
+                      , se verificará Mercado Pago OAuth para emitir la{' '}
                       <strong className="text-[#1E1B24]">
                         devolución automática de{' '}
                         {formatCurrency(confirmCancelOrder.total)}
                       </strong>{' '}
-                      por Mercado Pago y se restaurará el stock en catálogo.
+                      si fue abonado y se restaurará el stock en catálogo.
                     </>
                   ) : (
                     <>
@@ -2435,6 +2869,77 @@ export function AdminDashboard({
                 </p>
               </div>
             </div>
+
+            {confirmCancelOrder.paymentMethod !== 'mercadopago' &&
+              confirmCancelOrder.paymentMethod !== 'cod' &&
+              confirmCancelOrder.paymentStatus !== 'refunded' && (
+                <div className="p-3.5 bg-[#FCFAFE] border border-[#E7DCF5] rounded-xl space-y-2.5 text-xs">
+                  {confirmCancelOrder.refundProofUrl ||
+                  confirmCancelOrder.transferReceiptUrl ? (
+                    <>
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-semibold text-[#1E1B24]">
+                          Comprobante del cliente disponible
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setTransferPreviewUrl(
+                              (confirmCancelOrder.refundProofUrl ||
+                                confirmCancelOrder.transferReceiptUrl)!
+                            )
+                          }
+                          className="text-[11px] font-semibold text-[#7852B2] underline cursor-pointer"
+                        >
+                          Ver comprobante
+                        </button>
+                      </div>
+                      <label className="flex items-start gap-2 cursor-pointer text-[#1E1B24]">
+                        <input
+                          type="checkbox"
+                          checked={markManualRefundVerifiedOnCancel}
+                          onChange={(e) =>
+                            setMarkManualRefundVerifiedOnCancel(
+                              e.target.checked
+                            )
+                          }
+                          className="mt-0.5 accent-[#2E7D6B]"
+                        />
+                        <span>
+                          Ya verifiqué el comprobante del cliente y confirmo la devolución del dinero ahora.
+                        </span>
+                      </label>
+                      {markManualRefundVerifiedOnCancel && (
+                        <div className="space-y-2 pt-1">
+                          <input
+                            type="text"
+                            maxLength={64}
+                            value={cancelRefundRef}
+                            onChange={(e) => setCancelRefundRef(e.target.value)}
+                            placeholder="Nro. de referencia de devolución (opcional)"
+                            className="w-full px-3 py-2 bg-white border border-[#E7DCF5] rounded-lg text-xs text-[#1E1B24]"
+                          />
+                          <input
+                            type="text"
+                            maxLength={250}
+                            value={cancelRefundNote}
+                            onChange={(e) =>
+                              setCancelRefundNote(e.target.value)
+                            }
+                            placeholder="Nota para el cliente (opcional)"
+                            className="w-full px-3 py-2 bg-white border border-[#E7DCF5] rounded-lg text-xs text-[#1E1B24]"
+                          />
+                        </div>
+                      )}
+                    </>
+                  ) : (
+                    <p className="text-[11px] text-[#5A506B]">
+                      El cliente todavía no adjuntó comprobante de pago para reintegro. Podrá subirlo desde &ldquo;Consultar pedido&rdquo; luego de cancelar para que lo verifiques antes de devolver el dinero.
+                    </p>
+                  )}
+                </div>
+              )}
+
             <div className="flex flex-wrap items-center justify-end gap-2.5 pt-2">
               <button
                 type="button"
@@ -2454,8 +2959,8 @@ export function AdminDashboard({
                 <span>
                   {processingOrderCancel
                     ? 'Procesando devolución...'
-                    : confirmCancelOrder.paymentMethod === 'mercadopago' &&
-                        confirmCancelOrder.paymentStatus === 'paid'
+                    : confirmCancelOrder.paymentMethod === 'mercadopago' ||
+                        markManualRefundVerifiedOnCancel
                       ? 'Confirmar y devolver dinero'
                       : 'Confirmar cancelación'}
                 </span>
@@ -2784,6 +3289,213 @@ export function AdminDashboard({
               alt="Comprobante de transferencia"
               className="w-full max-h-[70vh] object-contain rounded-xl border border-[#E7DCF5]"
             />
+          </div>
+        </div>
+      )}
+
+      {/* MODAL: Verify Customer Receipt & Approve/Reject Manual Refund */}
+      {verifyRefundModalOrder && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-[#1E1B24]/50 backdrop-blur-sm p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Verificar comprobante y aprobar devolución"
+          onClick={() =>
+            !processingRefundVerify && setVerifyRefundModalOrder(null)
+          }
+        >
+          <div
+            className="w-full max-w-lg max-h-[92vh] overflow-y-auto bg-white border border-[#E7DCF5] rounded-2xl p-6 space-y-4 shadow-xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="font-display text-2xl font-semibold text-[#1E1B24]">
+                Verificar devolución #{verifyRefundModalOrder.orderNumber}
+              </h2>
+              <button
+                type="button"
+                disabled={processingRefundVerify}
+                onClick={() => setVerifyRefundModalOrder(null)}
+                className="w-9 h-9 flex items-center justify-center rounded-xl text-[#5A506B] hover:bg-[#F4EFFB] cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-3.5 bg-[#FCFAFE] border border-[#E7DCF5] rounded-xl text-xs space-y-1.5">
+              <p>
+                Cliente:{' '}
+                <strong className="text-[#1E1B24]">
+                  {verifyRefundModalOrder.customerName}
+                </strong>{' '}
+                ({verifyRefundModalOrder.customerEmail})
+              </p>
+              <p>
+                Importe a reintegrar:{' '}
+                <strong className="font-mono text-[#1E1B24]">
+                  {formatCurrency(verifyRefundModalOrder.total)}
+                </strong>
+              </p>
+              {verifyRefundModalOrder.refundBankInfo && (
+                <p>
+                  Alias / CBU del cliente:{' '}
+                  <strong className="font-mono text-[#7852B2]">
+                    {verifyRefundModalOrder.refundBankInfo}
+                  </strong>
+                </p>
+              )}
+            </div>
+
+            {verifyRefundModalOrder.refundProofUrl ||
+            verifyRefundModalOrder.transferReceiptUrl ? (
+              <div className="space-y-1.5">
+                <p className="text-xs font-semibold text-[#1E1B24]">
+                  Comprobante enviado por el cliente:
+                </p>
+                <img
+                  src={
+                    verifyRefundModalOrder.refundProofUrl ||
+                    verifyRefundModalOrder.transferReceiptUrl
+                  }
+                  alt="Comprobante del cliente"
+                  className="w-full max-h-56 object-contain bg-[#FCFAFE] border border-[#E7DCF5] rounded-xl"
+                />
+              </div>
+            ) : (
+              <div className="p-3 bg-[#FFF6E5] border border-[#F3D8A4] rounded-xl text-xs text-[#9A5B13]">
+                El cliente aún no subió un comprobante de pago en esta operación. Verificá manualmente antes de aprobar la devolución.
+              </div>
+            )}
+
+            <div className="space-y-3 text-xs">
+              <div>
+                <label className="block font-medium text-[#1E1B24] mb-1">
+                  Número de comprobante / referencia de reintegro (opcional)
+                </label>
+                <input
+                  type="text"
+                  maxLength={64}
+                  value={verifyRefundRef}
+                  onChange={(e) => setVerifyRefundRef(e.target.value)}
+                  placeholder="Ej: TRANSF-DEV-9021"
+                  className="w-full px-3.5 py-2.5 bg-[#FCFAFE] border border-[#E7DCF5] rounded-xl text-xs text-[#1E1B24]"
+                />
+              </div>
+
+              <div>
+                <label className="block font-medium text-[#1E1B24] mb-1">
+                  Nota para el cliente (obligatoria si rechazás)
+                </label>
+                <textarea
+                  rows={2}
+                  maxLength={300}
+                  value={verifyRefundNote}
+                  onChange={(e) => setVerifyRefundNote(e.target.value)}
+                  placeholder="Ej: Transferencia acreditada y devuelta al alias informado."
+                  className="w-full px-3.5 py-2 bg-[#FCFAFE] border border-[#E7DCF5] rounded-xl text-xs text-[#1E1B24]"
+                />
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2.5">
+                <label className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-[#FCFAFE] border border-[#E7DCF5] rounded-xl text-xs font-medium text-[#1E1B24] cursor-pointer">
+                  <Upload className="w-3.5 h-3.5 text-[#7852B2]" />
+                  <span>
+                    {uploadingRefundReceipt
+                      ? 'Subiendo...'
+                      : verifyAdminReceiptUrl
+                        ? 'Cambiar comprobante de reintegro'
+                        : 'Adjuntar comprobante de reintegro (opcional)'}
+                  </span>
+                  <input
+                    type="file"
+                    accept="image/*"
+                    onChange={handleUploadAdminRefundReceipt}
+                    disabled={uploadingRefundReceipt}
+                    className="sr-only"
+                  />
+                </label>
+                {verifyAdminReceiptUrl && (
+                  <span className="text-[11px] font-medium text-[#2E7D6B]">
+                    Comprobante adjunto
+                  </span>
+                )}
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-end gap-2 pt-2 border-t border-[#EAE1F4]">
+              <button
+                type="button"
+                disabled={processingRefundVerify}
+                onClick={() => handleSubmitVerifyRefundDecision('rejected')}
+                className="px-4 py-2.5 min-h-[40px] bg-[#FDF1F4] border border-[#EBC7D3] text-[#9E2A4D] text-xs font-semibold rounded-xl cursor-pointer"
+              >
+                Rechazar comprobante
+              </button>
+              <button
+                type="button"
+                disabled={processingRefundVerify}
+                onClick={() => handleSubmitVerifyRefundDecision('approved')}
+                className="inline-flex items-center gap-1.5 px-4 py-2.5 min-h-[40px] bg-[#2E7D6B] hover:opacity-90 text-white text-xs font-semibold rounded-xl cursor-pointer"
+              >
+                <CheckCircle2 className="w-3.5 h-3.5" />
+                <span>
+                  {processingRefundVerify
+                    ? 'Guardando...'
+                    : 'Aprobar y devolver dinero'}
+                </span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL: Superadmin Confirm Full Database Wipe */}
+      {confirmWipeStore && isSuperAdmin && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-[#1E1B24]/50 backdrop-blur-sm p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Confirmar vaciado completo de la base de datos"
+          onClick={() => !wipingStore && setConfirmWipeStore(false)}
+        >
+          <div
+            className="w-full max-w-md bg-white border border-[#E7DCF5] rounded-2xl p-6 space-y-4 shadow-xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start gap-3">
+              <div className="w-10 h-10 rounded-xl bg-[#FDF1F4] text-[#9E2A4D] flex items-center justify-center shrink-0">
+                <AlertTriangle className="w-5 h-5" />
+              </div>
+              <div>
+                <h2 className="font-display text-2xl font-semibold text-[#1E1B24]">
+                  ¿Vaciar toda la base de datos?
+                </h2>
+                <p className="text-xs text-[#5A506B] mt-1 leading-relaxed">
+                  Esta acción eliminará permanentemente todos los productos, pedidos, códigos de seguimiento, clientes, capacitaciones, membresías, desvinculará Mercado Pago y restaurará los textos y colores predeterminados. Las cuentas de equipo se mantendrán intactas para que empiecen 100% desde cero.
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center justify-end gap-2.5 pt-2">
+              <button
+                type="button"
+                disabled={wipingStore}
+                onClick={() => setConfirmWipeStore(false)}
+                className="px-4 py-2.5 min-h-[40px] bg-white border border-[#E7DCF5] text-xs font-medium text-[#5A506B] rounded-xl cursor-pointer"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                disabled={wipingStore}
+                onClick={handleConfirmWipeEntireStore}
+                className="inline-flex items-center gap-1.5 px-4 py-2.5 min-h-[40px] bg-[#9E2A4D] text-white text-xs font-semibold rounded-xl cursor-pointer"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                <span>
+                  {wipingStore ? 'Vaciando todo...' : 'Sí, comenzar 100% vacío'}
+                </span>
+              </button>
+            </div>
           </div>
         </div>
       )}

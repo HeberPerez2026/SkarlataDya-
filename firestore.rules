@@ -54,6 +54,13 @@ service cloud.firestore {
         id.matches('^[a-zA-Z0-9_\\-]+$');
     }
 
+    function isValidOrderCode(id) {
+      return id is string &&
+        id.size() >= 3 &&
+        id.size() <= 24 &&
+        id.matches('^SK-[0-9A-Z]+$');
+    }
+
     function isValidImageUrl(url) {
       return url is string &&
         url.size() >= 1 &&
@@ -126,21 +133,25 @@ service cloud.firestore {
         ]) &&
         data.keys().hasOnly([
           'orderNumber', 'userId', 'customerName', 'customerEmail',
-          'customerPhone', 'shippingAddress', 'shippingCity', 'items',
+          'customerPhone', 'shippingAddress', 'shippingCity',
+          'isGuest', 'guestAccessKey', 'items',
           'subtotal', 'shippingCost', 'total', 'paymentMethod',
           'paymentStatus', 'paymentLast4', 'paymentReference',
           'transferReceiptUrl', 'mpPaymentId', 'mpReceiptUrl',
-          'mpPaymentMethodType', 'refundId', 'refundStatus', 'refundedAt',
-          'status', 'createdAt', 'updatedAt'
+          'mpPaymentMethodType', 'refundId', 'refundStatus',
+          'refundVerificationStatus', 'refundProofUrl', 'refundBankInfo',
+          'refundAdminNote', 'adminRefundReceiptUrl', 'refundRequestedAt',
+          'refundedAt', 'status', 'createdAt', 'updatedAt'
         ]) &&
-        data.orderNumber is string && data.orderNumber.size() >= 3 && data.orderNumber.size() <= 24 &&
-        data.orderNumber.matches('^SK-[0-9A-Z]+$') &&
+        isValidOrderCode(data.orderNumber) &&
         isValidId(data.userId) &&
         data.customerName is string && data.customerName.size() >= 2 && data.customerName.size() <= 100 &&
         data.customerEmail is string && data.customerEmail.size() >= 3 && data.customerEmail.size() <= 150 &&
         data.customerPhone is string && data.customerPhone.size() >= 5 && data.customerPhone.size() <= 40 &&
-        data.shippingAddress is string && data.shippingAddress.size() >= 4 && data.shippingAddress.size() <= 250 &&
-        data.shippingCity is string && data.shippingCity.size() >= 2 && data.shippingCity.size() <= 100 &&
+        data.shippingAddress is string && data.shippingAddress.size() >= 0 && data.shippingAddress.size() <= 250 &&
+        data.shippingCity is string && data.shippingCity.size() >= 0 && data.shippingCity.size() <= 100 &&
+        (!('isGuest' in data) || data.isGuest is bool) &&
+        (!('guestAccessKey' in data) || (data.guestAccessKey is string && data.guestAccessKey.size() <= 128)) &&
         data.items is list && data.items.size() >= 1 && data.items.size() <= 20 &&
         data.items[0] is map &&
         (data.subtotal is int || data.subtotal is float) && data.subtotal > 0 && data.subtotal <= 50000000 &&
@@ -156,6 +167,57 @@ service cloud.firestore {
         (!('mpPaymentMethodType' in data) || (data.mpPaymentMethodType is string && data.mpPaymentMethodType.size() <= 60)) &&
         (!('refundId' in data) || (data.refundId is string && data.refundId.size() <= 64)) &&
         (!('refundStatus' in data) || (data.refundStatus is string && data.refundStatus.size() <= 40)) &&
+        (!('refundVerificationStatus' in data) || data.refundVerificationStatus in ['none', 'pending_verification', 'approved', 'rejected']) &&
+        (!('refundProofUrl' in data) || data.refundProofUrl == '' || isValidImageUrl(data.refundProofUrl)) &&
+        (!('refundBankInfo' in data) || (data.refundBankInfo is string && data.refundBankInfo.size() <= 200)) &&
+        (!('refundAdminNote' in data) || (data.refundAdminNote is string && data.refundAdminNote.size() <= 300)) &&
+        (!('adminRefundReceiptUrl' in data) || data.adminRefundReceiptUrl == '' || isValidImageUrl(data.adminRefundReceiptUrl)) &&
+        (!('refundRequestedAt' in data) || data.refundRequestedAt is timestamp) &&
+        (!('refundedAt' in data) || data.refundedAt is timestamp) &&
+        data.status in ['pendiente', 'en_confeccion', 'enviado', 'entregado', 'cancelado'] &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidOrderTracking(data) {
+      return data.keys().hasAll([
+          'orderId', 'orderNumber', 'userId', 'customerFirstName', 'items',
+          'subtotal', 'shippingCost', 'total', 'paymentMethod',
+          'paymentStatus', 'paymentLast4', 'paymentReference', 'status',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'orderId', 'orderNumber', 'userId', 'isGuest', 'guestVerifyHash',
+          'customerFirstName', 'items', 'subtotal', 'shippingCost', 'total',
+          'paymentMethod', 'paymentStatus', 'paymentLast4', 'paymentReference',
+          'hasTransferReceipt', 'mpPaymentId', 'mpReceiptUrl',
+          'mpPaymentMethodType', 'refundId', 'refundStatus',
+          'refundVerificationStatus', 'refundAdminNote', 'refundedAt',
+          'status', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.orderId) &&
+        isValidOrderCode(data.orderNumber) &&
+        isValidId(data.userId) &&
+        (!('isGuest' in data) || data.isGuest is bool) &&
+        (!('guestVerifyHash' in data) || (data.guestVerifyHash is string && data.guestVerifyHash.size() <= 128)) &&
+        data.customerFirstName is string && data.customerFirstName.size() >= 1 && data.customerFirstName.size() <= 50 &&
+        data.items is list && data.items.size() >= 1 && data.items.size() <= 20 &&
+        data.items[0] is map &&
+        (data.subtotal is int || data.subtotal is float) && data.subtotal > 0 && data.subtotal <= 50000000 &&
+        (data.shippingCost is int || data.shippingCost is float) && data.shippingCost >= 0 && data.shippingCost <= 1000000 &&
+        (data.total is int || data.total is float) && data.total > 0 && data.total <= 51000000 &&
+        data.paymentMethod in ['card', 'transfer', 'cod', 'mercadopago'] &&
+        data.paymentStatus in ['paid', 'pending', 'refunded'] &&
+        data.paymentLast4 is string && data.paymentLast4.size() <= 4 &&
+        data.paymentReference is string && data.paymentReference.size() >= 3 && data.paymentReference.size() <= 64 &&
+        (!('hasTransferReceipt' in data) || data.hasTransferReceipt is bool) &&
+        (!('mpPaymentId' in data) || (data.mpPaymentId is string && data.mpPaymentId.size() <= 64)) &&
+        (!('mpReceiptUrl' in data) || (data.mpReceiptUrl is string && data.mpReceiptUrl.size() <= 500 && (data.mpReceiptUrl == '' || data.mpReceiptUrl.matches('^https://.*')))) &&
+        (!('mpPaymentMethodType' in data) || (data.mpPaymentMethodType is string && data.mpPaymentMethodType.size() <= 60)) &&
+        (!('refundId' in data) || (data.refundId is string && data.refundId.size() <= 64)) &&
+        (!('refundStatus' in data) || (data.refundStatus is string && data.refundStatus.size() <= 40)) &&
+        (!('refundVerificationStatus' in data) || data.refundVerificationStatus in ['none', 'pending_verification', 'approved', 'rejected']) &&
+        (!('refundAdminNote' in data) || (data.refundAdminNote is string && data.refundAdminNote.size() <= 300)) &&
         (!('refundedAt' in data) || data.refundedAt is timestamp) &&
         data.status in ['pendiente', 'en_confeccion', 'enviado', 'entregado', 'cancelado'] &&
         data.createdAt is timestamp &&
@@ -177,8 +239,8 @@ service cloud.firestore {
         data.name is string && data.name.size() >= 2 && data.name.size() <= 100 &&
         data.email is string && data.email.size() >= 3 && data.email.size() <= 150 &&
         data.phone is string && data.phone.size() >= 5 && data.phone.size() <= 40 &&
-        data.city is string && data.city.size() >= 2 && data.city.size() <= 100 &&
-        data.address is string && data.address.size() >= 4 && data.address.size() <= 250 &&
+        data.city is string && data.city.size() >= 0 && data.city.size() <= 100 &&
+        data.address is string && data.address.size() >= 0 && data.address.size() <= 250 &&
         data.ordersCount is int && data.ordersCount >= 0 && data.ordersCount <= 100000 &&
         (data.totalSpent is int || data.totalSpent is float) && data.totalSpent >= 0 && data.totalSpent <= 100000000 &&
         data.notes is string && data.notes.size() <= 500 &&
@@ -423,17 +485,18 @@ service cloud.firestore {
         isAdmin();
 
       allow update: if isValidId(productId) &&
-        isVerifiedUser() &&
         isValidProduct(incoming()) &&
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time && (
           isAdmin() || (
-            // Verified customer purchasing: strictly decrement stock & increment salesCount
+            // Customer purchasing (verified or guest): bounded stock decrement & sales increment
             incoming().diff(existing()).affectedKeys().hasOnly(['stock', 'salesCount', 'updatedAt']) &&
             incoming().stock < existing().stock &&
-            incoming().salesCount > existing().salesCount
+            incoming().stock >= existing().stock - 50 &&
+            incoming().salesCount > existing().salesCount &&
+            incoming().salesCount <= existing().salesCount + 50
           ) || (
-            // Verified customer cancelling pending order: bounded stock restoration
+            // Customer cancelling order (verified or guest): bounded stock restoration
             incoming().diff(existing()).affectedKeys().hasOnly(['stock', 'salesCount', 'updatedAt']) &&
             incoming().stock > existing().stock &&
             incoming().stock <= existing().stock + 50 &&
@@ -455,46 +518,111 @@ service cloud.firestore {
       );
 
       allow create: if isValidId(orderId) &&
-        isVerifiedUser() &&
         isValidOrder(incoming()) &&
-        incoming().userId == request.auth.uid &&
         incoming().status == 'pendiente' &&
         incoming().createdAt == request.time &&
-        incoming().updatedAt == request.time;
+        incoming().updatedAt == request.time && (
+          (
+            isVerifiedUser() &&
+            incoming().userId == request.auth.uid &&
+            (!('isGuest' in incoming()) || incoming().isGuest == false)
+          ) || (
+            !isSignedIn() &&
+            ('isGuest' in incoming()) && incoming().isGuest == true &&
+            incoming().userId.matches('^guest_[a-zA-Z0-9_\\-]+$') &&
+            ('guestAccessKey' in incoming()) &&
+            incoming().guestAccessKey is string &&
+            incoming().guestAccessKey.size() >= 32
+          )
+        );
 
       allow update: if isValidId(orderId) &&
-        isVerifiedUser() &&
         isValidOrder(incoming()) &&
         incoming().userId == existing().userId &&
         incoming().orderNumber == existing().orderNumber &&
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time && (
           isAdmin() || (
-            existing().userId == request.auth.uid &&
-            existing().status == 'pendiente' &&
-            incoming().status == 'cancelado' &&
-            incoming().diff(existing()).affectedKeys().hasOnly([
-              'status', 'paymentStatus', 'refundId', 'refundStatus', 'refundedAt', 'updatedAt'
-            ]) && (
-              incoming().paymentStatus == existing().paymentStatus || (
+            (
+              (isVerifiedUser() && existing().userId == request.auth.uid) ||
+              (
+                ('isGuest' in existing()) && existing().isGuest == true &&
+                ('guestAccessKey' in existing()) && existing().guestAccessKey is string &&
+                existing().guestAccessKey.size() >= 32 &&
+                ('guestAccessKey' in incoming()) && incoming().guestAccessKey == existing().guestAccessKey
+              )
+            ) && (
+              (
+                // Customer/Guest cancelling a pending order (with optional MP refund or proof upload)
+                existing().status == 'pendiente' &&
+                incoming().status == 'cancelado' &&
+                incoming().diff(existing()).affectedKeys().hasOnly([
+                  'status', 'paymentStatus', 'mpPaymentId', 'refundId', 'refundStatus',
+                  'refundVerificationStatus', 'refundProofUrl', 'refundBankInfo',
+                  'refundRequestedAt', 'refundedAt', 'updatedAt'
+                ]) && (
+                  incoming().paymentStatus == existing().paymentStatus || (
+                    existing().paymentMethod == 'mercadopago' &&
+                    incoming().paymentStatus == 'refunded'
+                  )
+                )
+              ) || (
+                // Customer/Guest submitting or updating refund verification receipt on a cancelled order
+                existing().status == 'cancelado' &&
+                existing().paymentStatus != 'refunded' &&
+                incoming().status == 'cancelado' &&
+                incoming().paymentStatus == existing().paymentStatus &&
+                ('refundVerificationStatus' in incoming()) &&
+                incoming().refundVerificationStatus == 'pending_verification' &&
+                incoming().diff(existing()).affectedKeys().hasOnly([
+                  'refundVerificationStatus', 'refundProofUrl', 'refundBankInfo',
+                  'refundRequestedAt', 'updatedAt'
+                ])
+              ) || (
+                // Customer/Guest completing pending Mercado Pago checkout
                 existing().paymentMethod == 'mercadopago' &&
-                existing().paymentStatus == 'paid' &&
-                incoming().paymentStatus == 'refunded'
+                existing().paymentStatus == 'pending' &&
+                incoming().paymentStatus == 'paid' &&
+                incoming().diff(existing()).affectedKeys().hasOnly([
+                  'paymentStatus', 'paymentReference', 'mpPaymentId',
+                  'mpReceiptUrl', 'mpPaymentMethodType', 'updatedAt'
+                ])
               )
             )
-          ) || (
-            existing().userId == request.auth.uid &&
-            existing().paymentMethod == 'mercadopago' &&
-            existing().paymentStatus == 'pending' &&
-            incoming().paymentStatus == 'paid' &&
-            incoming().diff(existing()).affectedKeys().hasOnly([
-              'paymentStatus', 'paymentReference', 'mpPaymentId',
-              'mpReceiptUrl', 'mpPaymentMethodType', 'updatedAt'
-            ])
           )
         );
 
       allow delete: if isValidId(orderId) && isAdmin();
+    }
+
+    // Zero-PII Order Status Lookup Projection (keyed by operation code SK-...)
+    match /order_tracking/{trackingId} {
+      allow get: if isValidOrderCode(trackingId);
+      allow list: if false;
+
+      allow create: if isValidOrderCode(trackingId) &&
+        isValidOrderTracking(incoming()) &&
+        incoming().orderNumber == trackingId &&
+        incoming().status == 'pendiente' &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        existsAfter(/databases/$(database)/documents/orders/$(incoming().orderId)) &&
+        getAfter(/databases/$(database)/documents/orders/$(incoming().orderId)).data.orderNumber == trackingId;
+
+      allow update: if isValidOrderCode(trackingId) &&
+        isValidOrderTracking(incoming()) &&
+        incoming().orderId == existing().orderId &&
+        incoming().orderNumber == existing().orderNumber &&
+        incoming().userId == existing().userId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          isAdmin() || (
+            existsAfter(/databases/$(database)/documents/orders/$(existing().orderId)) &&
+            getAfter(/databases/$(database)/documents/orders/$(existing().orderId)).data.updatedAt == request.time
+          )
+        );
+
+      allow delete: if isValidOrderCode(trackingId) && isAdmin();
     }
 
     // Customers CRM (PII Isolated by UID)
@@ -620,11 +748,10 @@ service cloud.firestore {
       allow delete: if false;
     }
 
-    // Sealed OAuth Integration Credentials
+    // Sealed OAuth Integration Credentials (encrypted AES-256-GCM token only, Zero PII)
     match /integrations/{integrationId} {
       allow get: if isValidId(integrationId) &&
-        integrationId == 'mercadopago' &&
-        isVerifiedUser();
+        integrationId == 'mercadopago';
       allow list: if false;
 
       allow create: if isValidId(integrationId) &&

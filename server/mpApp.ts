@@ -237,6 +237,72 @@ interface FirestoreOrderSnapshot {
   total: number;
 }
 
+function sha256Hex(input: string): string {
+  return crypto.createHash('sha256').update(input, 'utf8').digest('hex');
+}
+
+async function verifyGuestOrderAccess(
+  orderNumberRaw: string,
+  guestAccessKeyRaw: string
+): Promise<FirestoreOrderSnapshot | null> {
+  const orderNumber = orderNumberRaw.trim().toUpperCase();
+  const guestAccessKey = guestAccessKeyRaw.trim();
+  if (
+    !/^SK-[0-9A-Z]{3,21}$/.test(orderNumber) ||
+    guestAccessKey.length < 32 ||
+    guestAccessKey.length > 128
+  ) {
+    return null;
+  }
+
+  const fsUrl = `https://firestore.googleapis.com/v1/projects/${firebaseConfig.projectId}/databases/${firebaseConfig.firestoreDatabaseId}/documents/order_tracking/${encodeURIComponent(orderNumber)}`;
+  try {
+    const resp = await fetch(fsUrl);
+    if (!resp.ok) return null;
+    const fsDoc = (await resp.json()) as {
+      fields?: Record<
+        string,
+        {
+          stringValue?: string;
+          booleanValue?: boolean;
+          integerValue?: string;
+          doubleValue?: number;
+        }
+      >;
+    };
+    const f = fsDoc.fields || {};
+    if (f.isGuest?.booleanValue !== true) return null;
+    const storedHash = f.guestVerifyHash?.stringValue || '';
+    if (!storedHash || storedHash.length < 32) return null;
+
+    const candidateHash = sha256Hex(guestAccessKey);
+    const a = Buffer.from(candidateHash, 'utf8');
+    const b = Buffer.from(storedHash, 'utf8');
+    if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
+      return null;
+    }
+
+    const rawTotal =
+      typeof f.total?.doubleValue === 'number'
+        ? f.total.doubleValue
+        : Number(f.total?.integerValue || 0);
+
+    return {
+      id: f.orderId?.stringValue || '',
+      userId: f.userId?.stringValue || '',
+      orderNumber,
+      status: f.status?.stringValue || '',
+      paymentMethod: f.paymentMethod?.stringValue || '',
+      paymentStatus: f.paymentStatus?.stringValue || '',
+      paymentReference: f.paymentReference?.stringValue || '',
+      mpPaymentId: f.mpPaymentId?.stringValue || '',
+      total: rawTotal,
+    };
+  } catch {
+    return null;
+  }
+}
+
 async function fetchAuthorizedOrderFromFirestore(
   authHeader: string,
   user: VerifiedFirebaseUser,
@@ -555,17 +621,17 @@ function unsealSellerConnection(
 async function loadSellerFromFirestoreIntegration(
   authHeader: string | undefined
 ): Promise<MercadoPagoSellerConnection | null> {
-  if (!authHeader || !authHeader.startsWith('Bearer ')) return null;
   const creds = getMpCredentials();
   if (!creds) return null;
 
-  const token = authHeader.slice(7).trim();
   const fsUrl = `https://firestore.googleapis.com/v1/projects/${firebaseConfig.projectId}/databases/${firebaseConfig.firestoreDatabaseId}/documents/integrations/mercadopago`;
+  const headers: Record<string, string> = {};
+  if (authHeader && authHeader.startsWith('Bearer ')) {
+    headers.Authorization = `Bearer ${authHeader.slice(7).trim()}`;
+  }
 
   try {
-    const resp = await fetch(fsUrl, {
-      headers: { Authorization: `Bearer ${token}` },
-    });
+    const resp = await fetch(fsUrl, { headers });
     if (!resp.ok) return null;
     const fsDoc = (await resp.json()) as {
       fields?: { sealedToken?: { stringValue?: string } };
@@ -900,27 +966,19 @@ export function createMpRouter(): Router {
     requireAdmin,
     (_req: AuthedRequest, res: Response) => {
       memorySeller = null;
+      verifiedPaymentsByOrderId.clear();
       res.json({ disconnected: true });
     }
   );
 
-  // Authenticated Customer: Create Mercado Pago Checkout Pro Preference
+  // Authenticated Customer or Verified Guest: Create Mercado Pago Checkout Pro Preference
   router.post(
     '/api/mercadopago/create-preference',
-    requireAuth,
-    async (req: AuthedRequest, res: Response) => {
-      const seller = await resolveSellerConnection(req.headers.authorization);
-      if (!seller?.accessToken) {
-        res.status(409).json({
-          error:
-            'La tienda todavía no vinculó su cuenta de Mercado Pago por OAuth.',
-        });
-        return;
-      }
-
-      const body = req.body as {
+    async (req: Request, res: Response) => {
+      const body = (req.body || {}) as {
         orderId?: string;
         orderNumber?: string;
+        guestAccessKey?: string;
         items?: {
           title?: string;
           quantity?: number;
@@ -937,6 +995,53 @@ export function createMpRouter(): Router {
         typeof body.orderId === 'string' ? body.orderId.trim() : '';
       const orderNumber =
         typeof body.orderNumber === 'string' ? body.orderNumber.trim() : '';
+      const guestAccessKey =
+        typeof body.guestAccessKey === 'string'
+          ? body.guestAccessKey.trim()
+          : typeof req.headers['x-guest-key'] === 'string'
+            ? req.headers['x-guest-key'].trim()
+            : '';
+
+      const authHeader = req.headers.authorization;
+      let actorUid = '';
+      let actorEmail = '';
+
+      if (authHeader && authHeader.startsWith('Bearer ')) {
+        try {
+          const user = await verifyFirebaseBearerToken(authHeader);
+          actorUid = user.uid;
+          actorEmail = user.email;
+        } catch (err) {
+          res.status(401).json({
+            error: err instanceof Error ? err.message : 'No autorizado',
+          });
+          return;
+        }
+      } else {
+        const guestOrder = await verifyGuestOrderAccess(
+          orderNumber,
+          guestAccessKey
+        );
+        if (!guestOrder || guestOrder.id !== orderId) {
+          res.status(401).json({
+            error: 'Autorización inválida para generar cobro de invitado.',
+          });
+          return;
+        }
+        actorUid = guestOrder.userId;
+        actorEmail =
+          typeof body.payer?.email === 'string' ? body.payer.email.trim() : '';
+      }
+
+      const seller = await resolveSellerConnection(authHeader);
+      if (!seller?.accessToken) {
+        res.status(409).json({
+          error:
+            'La tienda todavía no vinculó su cuenta de Mercado Pago por OAuth.',
+        });
+        return;
+      }
+
       const rawItems = Array.isArray(body.items) ? body.items : [];
       const shippingCost = Math.max(0, Number(body.shippingCost) || 0);
 
@@ -979,9 +1084,7 @@ export function createMpRouter(): Router {
               items: mpItems,
               payer: {
                 name: String(body.payer?.name || '').slice(0, 100),
-                email: String(
-                  body.payer?.email || req.firebaseUser!.email
-                ).slice(0, 150),
+                email: String(body.payer?.email || actorEmail).slice(0, 150),
               },
               external_reference: orderId,
               statement_descriptor: 'SKARLATA DYA',
@@ -995,7 +1098,7 @@ export function createMpRouter(): Router {
               metadata: {
                 orderId,
                 orderNumber,
-                uid: req.firebaseUser!.uid,
+                uid: actorUid,
               },
             }),
           }
@@ -1061,21 +1164,48 @@ export function createMpRouter(): Router {
     `);
   });
 
-  // Authenticated Customer: Verify Mercado Pago Payment Status
+  // Authenticated Customer or Verified Guest: Verify Mercado Pago Payment Status
   router.get(
     '/api/mercadopago/check-payment',
-    requireAuth,
-    async (req: AuthedRequest, res: Response) => {
+    async (req: Request, res: Response) => {
       const orderId =
         typeof req.query.orderId === 'string' ? req.query.orderId.trim() : '';
       const paymentId =
         typeof req.query.paymentId === 'string'
           ? req.query.paymentId.trim()
           : '';
+      const orderNumber =
+        typeof req.query.orderNumber === 'string'
+          ? req.query.orderNumber.trim()
+          : '';
+      const guestKey =
+        typeof req.headers['x-guest-key'] === 'string'
+          ? req.headers['x-guest-key'].trim()
+          : typeof req.query.guestKey === 'string'
+            ? req.query.guestKey.trim()
+            : '';
 
       if (!orderId) {
         res.status(400).json({ error: 'orderId requerido' });
         return;
+      }
+
+      const authHeader = req.headers.authorization;
+      if (authHeader && authHeader.startsWith('Bearer ')) {
+        try {
+          await verifyFirebaseBearerToken(authHeader);
+        } catch (err) {
+          res.status(401).json({
+            error: err instanceof Error ? err.message : 'No autorizado',
+          });
+          return;
+        }
+      } else {
+        const guestOrder = await verifyGuestOrderAccess(orderNumber, guestKey);
+        if (!guestOrder || guestOrder.id !== orderId) {
+          res.status(401).json({ error: 'Autorización inválida' });
+          return;
+        }
       }
 
       const cached = verifiedPaymentsByOrderId.get(orderId);
@@ -1084,7 +1214,7 @@ export function createMpRouter(): Router {
         return;
       }
 
-      const seller = await resolveSellerConnection(req.headers.authorization);
+      const seller = await resolveSellerConnection(authHeader);
       if (!seller?.accessToken) {
         res.status(409).json({ error: 'Mercado Pago no está conectado' });
         return;
@@ -1160,11 +1290,10 @@ export function createMpRouter(): Router {
     }
   );
 
-  // Authenticated Order Owner or Admin: Inspect Linked Mercado Pago Payment Receipt Details
+  // Authenticated Order Owner, Verified Guest, or Admin: Inspect Linked Mercado Pago Payment Receipt Details
   router.get(
     '/api/mercadopago/payment-details',
-    requireAuth,
-    async (req: AuthedRequest, res: Response) => {
+    async (req: Request, res: Response) => {
       const orderId =
         typeof req.query.orderId === 'string' ? req.query.orderId.trim() : '';
       const queryPaymentId =
@@ -1175,40 +1304,81 @@ export function createMpRouter(): Router {
         req.query.collection === 'workshop_orders'
           ? 'workshop_orders'
           : 'orders';
+      const orderNumber =
+        typeof req.query.orderNumber === 'string'
+          ? req.query.orderNumber.trim()
+          : '';
+      const guestKey =
+        typeof req.headers['x-guest-key'] === 'string'
+          ? req.headers['x-guest-key'].trim()
+          : typeof req.query.guestKey === 'string'
+            ? req.query.guestKey.trim()
+            : '';
 
       if (!orderId) {
         res.status(400).json({ error: 'orderId requerido' });
         return;
       }
 
-      const authHeader = req.headers.authorization!;
-      const access = await fetchAuthorizedOrderFromFirestore(
-        authHeader,
-        req.firebaseUser!,
-        orderId,
-        orderCollection
-      );
-      if (access.forbidden) {
-        res.status(403).json({ error: 'No tenés permiso para ver este comprobante' });
+      const authHeader = req.headers.authorization;
+      let order: FirestoreOrderSnapshot | null = null;
+
+      if (authHeader && authHeader.startsWith('Bearer ')) {
+        try {
+          const user = await verifyFirebaseBearerToken(authHeader);
+          const access = await fetchAuthorizedOrderFromFirestore(
+            authHeader,
+            user,
+            orderId,
+            orderCollection
+          );
+          if (access.forbidden) {
+            res
+              .status(403)
+              .json({ error: 'No tenés permiso para ver este comprobante' });
+            return;
+          }
+          order = access.order;
+        } catch (err) {
+          res.status(401).json({
+            error: err instanceof Error ? err.message : 'No autorizado',
+          });
+          return;
+        }
+      } else if (orderCollection === 'orders') {
+        const guestOrder = await verifyGuestOrderAccess(orderNumber, guestKey);
+        if (guestOrder && guestOrder.id === orderId) {
+          order = guestOrder;
+        } else {
+          res
+            .status(401)
+            .json({ error: 'No tenés permiso para ver este comprobante' });
+          return;
+        }
+      } else {
+        res.status(401).json({ error: 'No autorizado' });
         return;
       }
-      if (!access.order) {
+
+      if (!order) {
         res.status(404).json({ error: 'Pedido no encontrado' });
         return;
       }
 
       const seller = await resolveSellerConnection(authHeader);
       if (!seller?.accessToken) {
-        res.status(409).json({ error: 'Mercado Pago no está conectado en el servidor' });
+        res
+          .status(409)
+          .json({ error: 'Mercado Pago no está conectado en el servidor' });
         return;
       }
 
-      const candidateFromRef = access.order.paymentReference.replace(/^MP-/, '').trim();
+      const candidateFromRef = order.paymentReference.replace(/^MP-/, '').trim();
       const rawPaymentId =
         queryPaymentId && /^\d+$/.test(queryPaymentId)
           ? queryPaymentId
-          : access.order.mpPaymentId && /^\d+$/.test(access.order.mpPaymentId)
-            ? access.order.mpPaymentId
+          : order.mpPaymentId && /^\d+$/.test(order.mpPaymentId)
+            ? order.mpPaymentId
             : /^\d+$/.test(candidateFromRef)
               ? candidateFromRef
               : '';
@@ -1263,18 +1433,27 @@ export function createMpRouter(): Router {
     }
   );
 
-  // Authenticated Order Owner (pending order) or Admin: Issue Automatic Mercado Pago Refund
+  // Authenticated Order Owner, Verified Guest (pending order), or Admin: Issue Automatic Mercado Pago Refund
   router.post(
     '/api/mercadopago/refund',
-    requireAuth,
-    async (req: AuthedRequest, res: Response) => {
+    async (req: Request, res: Response) => {
       const body = (req.body || {}) as {
         orderId?: string;
+        orderNumber?: string;
+        guestAccessKey?: string;
         mpPaymentId?: string;
         orderCollection?: 'orders' | 'workshop_orders';
       };
       const orderId =
         typeof body.orderId === 'string' ? body.orderId.trim() : '';
+      const orderNumber =
+        typeof body.orderNumber === 'string' ? body.orderNumber.trim() : '';
+      const guestAccessKey =
+        typeof body.guestAccessKey === 'string'
+          ? body.guestAccessKey.trim()
+          : typeof req.headers['x-guest-key'] === 'string'
+            ? req.headers['x-guest-key'].trim()
+            : '';
       const orderCollection =
         body.orderCollection === 'workshop_orders'
           ? 'workshop_orders'
@@ -1285,26 +1464,56 @@ export function createMpRouter(): Router {
         return;
       }
 
-      const authHeader = req.headers.authorization!;
-      const access = await fetchAuthorizedOrderFromFirestore(
-        authHeader,
-        req.firebaseUser!,
-        orderId,
-        orderCollection
-      );
+      const authHeader = req.headers.authorization;
+      let order: FirestoreOrderSnapshot | null = null;
+      let isAdmin = false;
 
-      if (access.forbidden) {
-        res.status(403).json({
-          error: 'No tenés permiso para cancelar ni reembolsar este pedido.',
-        });
+      if (authHeader && authHeader.startsWith('Bearer ')) {
+        try {
+          const user = await verifyFirebaseBearerToken(authHeader);
+          const access = await fetchAuthorizedOrderFromFirestore(
+            authHeader,
+            user,
+            orderId,
+            orderCollection
+          );
+          if (access.forbidden) {
+            res.status(403).json({
+              error: 'No tenés permiso para cancelar ni reembolsar este pedido.',
+            });
+            return;
+          }
+          order = access.order;
+          isAdmin = access.isAdmin;
+        } catch (err) {
+          res.status(401).json({
+            error: err instanceof Error ? err.message : 'No autorizado',
+          });
+          return;
+        }
+      } else if (orderCollection === 'orders') {
+        const guestOrder = await verifyGuestOrderAccess(
+          orderNumber,
+          guestAccessKey
+        );
+        if (!guestOrder || guestOrder.id !== orderId) {
+          res.status(403).json({
+            error: 'No tenés permiso para cancelar ni reembolsar este pedido.',
+          });
+          return;
+        }
+        order = guestOrder;
+        isAdmin = false;
+      } else {
+        res.status(401).json({ error: 'No autorizado' });
         return;
       }
-      if (!access.order) {
+
+      if (!order) {
         res.status(404).json({ error: 'Pedido no encontrado.' });
         return;
       }
 
-      const { order, isAdmin } = access;
       if (!isAdmin && order.status !== 'pendiente') {
         res.status(403).json({
           error:
@@ -1328,16 +1537,19 @@ export function createMpRouter(): Router {
         });
         return;
       }
-      if (order.paymentStatus !== 'paid') {
-        res.status(409).json({
-          error:
-            'El pago en Mercado Pago no figuraba acreditado, por lo que no corresponde devolución.',
-        });
-        return;
-      }
 
       const seller = await resolveSellerConnection(authHeader);
       if (!seller?.accessToken) {
+        if (order.paymentStatus !== 'paid') {
+          res.json({
+            refunded: false,
+            noApprovedPayment: true,
+            refundId: '',
+            refundStatus: 'not_paid',
+            mpPaymentId: '',
+          });
+          return;
+        }
         res.status(409).json({
           error:
             'La cuenta de Mercado Pago de la tienda no está conectada para procesar la devolución.',
@@ -1369,9 +1581,23 @@ export function createMpRouter(): Router {
             const searchData = (await searchResp.json()) as {
               results?: MercadoPagoPaymentApiResponse[];
             };
-            const approvedPay =
-              searchData.results?.find((p) => p.status === 'approved') ||
-              searchData.results?.[0];
+            const refundedPay = searchData.results?.find(
+              (p) => p.status === 'refunded'
+            );
+            if (refundedPay?.id) {
+              const firstRefund = refundedPay.refunds?.[0];
+              res.json({
+                refunded: true,
+                alreadyRefunded: true,
+                refundId: firstRefund?.id ? String(firstRefund.id) : '',
+                refundStatus: firstRefund?.status || 'approved',
+                mpPaymentId: String(refundedPay.id),
+              });
+              return;
+            }
+            const approvedPay = searchData.results?.find(
+              (p) => p.status === 'approved'
+            );
             if (approvedPay?.id) {
               numericPaymentId = String(approvedPay.id);
             }
@@ -1382,6 +1608,16 @@ export function createMpRouter(): Router {
       }
 
       if (!numericPaymentId) {
+        if (order.paymentStatus !== 'paid') {
+          res.json({
+            refunded: false,
+            noApprovedPayment: true,
+            refundId: '',
+            refundStatus: 'not_paid',
+            mpPaymentId: '',
+          });
+          return;
+        }
         res.status(404).json({
           error:
             'No encontramos el ID numérico del pago en Mercado Pago para realizar la devolución automática.',

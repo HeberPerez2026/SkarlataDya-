@@ -5,6 +5,7 @@ import {
   ShieldCheck,
   Pencil,
   Eye,
+  Search,
 } from 'lucide-react';
 import { AppView } from '../types';
 
@@ -18,6 +19,7 @@ interface NavbarProps {
   onNavigate: (view: AppView, sectionId?: string) => void;
   cartCount: number;
   onOpenCart: () => void;
+  onOpenOrderLookup: () => void;
   canEdit: boolean;
   editMode: boolean;
   onToggleEditMode: () => void;
@@ -33,6 +35,7 @@ export function Navbar({
   onNavigate,
   cartCount,
   onOpenCart,
+  onOpenOrderLookup,
   canEdit,
   editMode,
   onToggleEditMode,
@@ -52,12 +55,12 @@ export function Navbar({
         </div>
       )}
       <header className="sticky top-0 z-40 h-14 md:h-16 bg-[var(--sk-surface)]/95 backdrop-blur-md border-b border-[var(--sk-border)]">
-        <div className="max-w-6xl mx-auto h-full px-4 sm:px-6 flex items-center justify-between gap-4 sm:gap-8">
+        <div className="max-w-6xl mx-auto h-full px-4 sm:px-6 flex items-center justify-between gap-3 sm:gap-6">
           {/* Zone 1: Single-element display wordmark */}
           <button
             type="button"
             onClick={() => onNavigate('store', 'inicio')}
-            className="font-display text-2xl sm:text-3xl font-bold tracking-normal text-[var(--sk-text)] whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-[var(--sk-primary)] rounded truncate max-w-[180px] sm:max-w-none"
+            className="font-display text-2xl sm:text-3xl font-bold tracking-normal text-[var(--sk-text)] whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-[var(--sk-primary)] rounded truncate max-w-[160px] sm:max-w-none"
           >
             {brandName}
           </button>
@@ -65,7 +68,7 @@ export function Navbar({
           {/* Zone 2: Concise single-line navigation links */}
           <nav
             aria-label="Navegación principal"
-            className="hidden md:flex items-center gap-6"
+            className="hidden md:flex items-center gap-5"
           >
             <button
               type="button"
@@ -97,8 +100,18 @@ export function Navbar({
             </button>
           </nav>
 
-          {/* Zone 3: Quick Edit/Ready Switch (for Admins) + Primary Cart Action */}
+          {/* Zone 3: Quick Lookup + Edit/Ready Switch + Primary Cart Action */}
           <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={onOpenOrderLookup}
+              title="Consultar el estado de tu pedido ingresando tu código de operación"
+              className="hidden sm:inline-flex items-center gap-1.5 px-3 py-2 min-h-[40px] md:min-h-[42px] bg-[var(--sk-canvas)] border border-[var(--sk-border)] hover:border-[var(--sk-primary)] text-xs font-medium text-[var(--sk-text)] rounded-xl transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <Search className="w-3.5 h-3.5 text-[var(--sk-primary)] shrink-0" />
+              <span>Consultar pedido</span>
+            </button>
+
             {canEdit && (
               <button
                 type="button"
@@ -148,12 +161,12 @@ export function Navbar({
       {/* Mobile Bottom Navigation Bar (Natural Thumb Zone, 56px height) */}
       <nav
         aria-label="Navegación móvil"
-        className="md:hidden fixed bottom-0 left-0 right-0 z-40 h-14 bg-[var(--sk-surface)]/95 backdrop-blur-md border-t border-[var(--sk-border)] grid grid-cols-4 items-center"
+        className="md:hidden fixed bottom-0 left-0 right-0 z-40 h-14 bg-[var(--sk-surface)]/95 backdrop-blur-md border-t border-[var(--sk-border)] grid grid-cols-5 items-center"
       >
         <button
           type="button"
           onClick={() => onNavigate('store', 'catalogo')}
-          className={`flex flex-col items-center justify-center min-h-[44px] text-[11px] font-medium transition-colors ${
+          className={`flex flex-col items-center justify-center min-h-[44px] text-[10px] font-medium transition-colors ${
             activeView === 'store'
               ? 'text-[var(--sk-primary)]'
               : 'text-[var(--sk-muted)]'
@@ -168,8 +181,17 @@ export function Navbar({
 
         <button
           type="button"
+          onClick={onOpenOrderLookup}
+          className="flex flex-col items-center justify-center min-h-[44px] text-[10px] font-medium text-[var(--sk-muted)] hover:text-[var(--sk-primary)] transition-colors"
+        >
+          <Search className="w-5 h-5 mb-0.5" strokeWidth={1.75} />
+          <span className="whitespace-nowrap">Consultar</span>
+        </button>
+
+        <button
+          type="button"
           onClick={onOpenCart}
-          className="flex flex-col items-center justify-center min-h-[44px] text-[11px] font-medium text-[var(--sk-muted)] hover:text-[var(--sk-primary)] transition-colors relative"
+          className="flex flex-col items-center justify-center min-h-[44px] text-[10px] font-medium text-[var(--sk-muted)] hover:text-[var(--sk-primary)] transition-colors relative"
         >
           <div className="relative">
             <ShoppingBag className="w-5 h-5 mb-0.5" strokeWidth={1.75} />
@@ -185,7 +207,7 @@ export function Navbar({
         <button
           type="button"
           onClick={() => onNavigate('orders')}
-          className={`flex flex-col items-center justify-center min-h-[44px] text-[11px] font-medium transition-colors ${
+          className={`flex flex-col items-center justify-center min-h-[44px] text-[10px] font-medium transition-colors ${
             activeView === 'orders'
               ? 'text-[var(--sk-primary)]'
               : 'text-[var(--sk-muted)]'
@@ -201,7 +223,7 @@ export function Navbar({
         <button
           type="button"
           onClick={() => onNavigate('admin')}
-          className={`flex flex-col items-center justify-center min-h-[44px] text-[11px] font-medium transition-colors ${
+          className={`flex flex-col items-center justify-center min-h-[44px] text-[10px] font-medium transition-colors ${
             activeView === 'admin'
               ? 'text-[var(--sk-primary)]'
               : 'text-[var(--sk-muted)]'
