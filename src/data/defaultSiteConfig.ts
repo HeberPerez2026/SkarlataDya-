@@ -3,8 +3,10 @@ import {
   DisplayFontOption,
   SiteConfig,
   SiteTheme,
+  SocialReelItem,
 } from '../types';
 import { SOCIAL_LINKS, TOP_BANNER_IMAGE_URL } from './starterCatalog';
+import { parseAndBuildSocialReelEmbed } from '../utils/socialReels';
 
 export const DEFAULT_CATEGORIES: string[] = [
   'Bolsos',
@@ -85,6 +87,7 @@ export const DEFAULT_SITE_CONFIG: SiteConfig = {
     footerNote: 'Hecho con dedicación en Argentina',
   },
   categories: DEFAULT_CATEGORIES,
+  socialReels: [],
   shippingCost: 4500,
   freeShippingThreshold: 45000,
   enabledPaymentMethods: {
@@ -290,6 +293,32 @@ export function mergeWithDefaultSiteConfig(
       Array.isArray(partial.categories) && partial.categories.length > 0
         ? partial.categories
         : DEFAULT_CATEGORIES,
+    socialReels: Array.isArray(partial.socialReels)
+      ? partial.socialReels
+          .map((item, idx): SocialReelItem | null => {
+            if (!item || typeof item !== 'object') return null;
+            const parsed = parseAndBuildSocialReelEmbed(String(item.url || ''));
+            if (!parsed) return null;
+            return {
+              id:
+                typeof item.id === 'string' && item.id.trim()
+                  ? item.id.trim().slice(0, 60)
+                  : `reel-${idx + 1}`,
+              title:
+                typeof item.title === 'string' && item.title.trim()
+                  ? item.title.trim().slice(0, 80)
+                  : `Reel #${idx + 1}`,
+              platform: parsed.platform,
+              url: parsed.canonicalUrl,
+              caption:
+                typeof item.caption === 'string'
+                  ? item.caption.trim().slice(0, 140)
+                  : '',
+            };
+          })
+          .filter((item): item is SocialReelItem => item !== null)
+          .slice(0, 12)
+      : [],
     shippingCost:
       typeof partial.shippingCost === 'number'
         ? Math.max(0, partial.shippingCost)

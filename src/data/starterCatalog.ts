@@ -1,16 +1,10 @@
 export const TOP_BANNER_IMAGE_URL =
   '/assets/aistudio/IMG-20261127-WA0108_2804d776.jpg';
-export const INSTAGRAM_GALLERY_IMAGE_URL =
-  '/assets/aistudio/IMG-20261114-WA0008_8b81c791.jpg';
 
 export const PRESET_BANNER_IMAGES = [
   {
     label: 'Banner Principal Skarlata DyA',
     url: TOP_BANNER_IMAGE_URL,
-  },
-  {
-    label: 'Perfil Instagram Skarlata DyA',
-    url: INSTAGRAM_GALLERY_IMAGE_URL,
   },
 ];
 
@@ -45,7 +39,7 @@ export const SOCIAL_HIGHLIGHTS: SocialHighlight[] = [
       'Posibilidad de combinar tela exterior, forro y color de cierre.',
       'Novedades publicadas en Instagram @skarlatadya.',
     ],
-    imageUrl: INSTAGRAM_GALLERY_IMAGE_URL,
+    imageUrl: TOP_BANNER_IMAGE_URL,
   },
   {
     id: 'ustedes',
@@ -84,7 +78,7 @@ export const SOCIAL_HIGHLIGHTS: SocialHighlight[] = [
       '2. Completá tus datos y elegí Mercado Pago, tarjeta, transferencia o contra entrega.',
       '3. Seguí el estado de confección y envío desde “Mis Pedidos”.',
     ],
-    imageUrl: INSTAGRAM_GALLERY_IMAGE_URL,
+    imageUrl: TOP_BANNER_IMAGE_URL,
   },
 ];
 

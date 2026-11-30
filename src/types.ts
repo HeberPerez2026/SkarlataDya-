@@ -98,6 +98,14 @@ export interface SiteTexts {
 
 export type EnabledPaymentMethods = Record<PaymentMethod, boolean>;
 
+export interface SocialReelItem {
+  id: string;
+  title: string;
+  platform: 'instagram' | 'facebook';
+  url: string;
+  caption?: string;
+}
+
 export interface SiteConfig {
   brandName: string;
   displayFont: DisplayFontOption;
@@ -107,6 +115,7 @@ export interface SiteConfig {
   media: SiteMediaConfig;
   texts: SiteTexts;
   categories: string[];
+  socialReels: SocialReelItem[];
   shippingCost: number;
   freeShippingThreshold: number;
   enabledPaymentMethods: EnabledPaymentMethods;

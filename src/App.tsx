@@ -40,8 +40,10 @@ import {
   Product,
   SiteConfig,
   SiteMediaConfig,
+  SocialReelItem,
   UserRole,
 } from './types';
+import { parseAndBuildSocialReelEmbed } from './utils/socialReels';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { Navbar } from './components/Navbar';
 import { HeroSection } from './components/HeroSection';
@@ -184,6 +186,7 @@ function StorefrontApp() {
         media: cfg.media,
         texts: cfg.texts,
         categories: cfg.categories,
+        socialReels: cfg.socialReels || [],
         shippingCost: cfg.shippingCost,
         freeShippingThreshold: cfg.freeShippingThreshold,
         enabledPaymentMethods: cfg.enabledPaymentMethods,
@@ -238,6 +241,21 @@ function StorefrontApp() {
     const safeCategories =
       sanitizedCategories.length > 0 ? sanitizedCategories : DEFAULT_CATEGORIES;
 
+    const sanitizedReels: SocialReelItem[] = (draftConfig.socialReels || [])
+      .map((reel, idx): SocialReelItem | null => {
+        const parsed = parseAndBuildSocialReelEmbed(reel.url || '');
+        if (!parsed) return null;
+        return {
+          id: reel.id?.trim().slice(0, 60) || `reel-${idx + 1}`,
+          title: reel.title?.trim().slice(0, 80) || `Reel #${idx + 1}`,
+          platform: parsed.platform,
+          url: parsed.canonicalUrl,
+          caption: (reel.caption || '').trim().slice(0, 140),
+        };
+      })
+      .filter((reel): reel is SocialReelItem => reel !== null)
+      .slice(0, 12);
+
     const cleanBrand =
       draftConfig.brandName.trim().slice(0, 80) || 'Skarlata DyA';
 
@@ -255,6 +273,7 @@ function StorefrontApp() {
       },
       texts: draftConfig.texts,
       categories: safeCategories,
+      socialReels: sanitizedReels,
       shippingCost: Math.max(0, Number(draftConfig.shippingCost) || 0),
       freeShippingThreshold: Math.max(
         0,
@@ -299,6 +318,7 @@ function StorefrontApp() {
         ...draftConfig,
         brandName: cleanBrand,
         categories: safeCategories,
+        socialReels: sanitizedReels,
         shippingCost: payload.shippingCost,
         freeShippingThreshold: payload.freeShippingThreshold,
         enabledPaymentMethods: payload.enabledPaymentMethods,

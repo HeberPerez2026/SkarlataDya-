@@ -485,6 +485,10 @@
         "workshopMembershipDays": {
           "type": "integer"
         },
+        "socialReels": {
+          "type": "array",
+          "description": "Ordered list of Instagram/Facebook Reels for the Comunidad carousel (max 12)."
+        },
         "updatedBy": {
           "type": "string",
           "minLength": 1,

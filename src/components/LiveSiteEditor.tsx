@@ -17,6 +17,8 @@ import {
   Save,
   X,
   Upload,
+  Film,
+  ExternalLink,
 } from 'lucide-react';
 import {
   BannerFitOption,
@@ -31,6 +33,7 @@ import {
   SiteTexts,
   SiteTheme,
   SocialHeightOption,
+  SocialReelItem,
 } from '../types';
 import {
   BODY_FONT_OPTIONS,
@@ -43,6 +46,7 @@ import {
   extractLocalWhatsAppDigits,
   formatCurrency,
 } from '../data/starterCatalog';
+import { parseAndBuildSocialReelEmbed } from '../utils/socialReels';
 import { SafeImage } from './SafeImage';
 
 export type EditorSectionTab =
@@ -121,7 +125,65 @@ export function SiteConfigEditorContent({
 }: SiteConfigEditorContentProps) {
   const [newCategoryName, setNewCategoryName] = useState('');
   const [bannerUploadError, setBannerUploadError] = useState('');
+  const [newReelUrl, setNewReelUrl] = useState('');
+  const [newReelTitle, setNewReelTitle] = useState('');
+  const [newReelCaption, setNewReelCaption] = useState('');
+  const [reelFormError, setReelFormError] = useState('');
   const bannerFileRef = useRef<HTMLInputElement | null>(null);
+
+  const handleAddSocialReel = () => {
+    setReelFormError('');
+    const current = draftConfig.socialReels || [];
+    if (current.length >= 12) {
+      setReelFormError('Podés agregar hasta 12 Reels en el carrusel.');
+      return;
+    }
+    const parsed = parseAndBuildSocialReelEmbed(newReelUrl);
+    if (!parsed) {
+      setReelFormError(
+        'Pegá un enlace público válido de Reel o video de Instagram (instagram.com/reel/...) o Facebook (facebook.com/reel/... o fb.watch/...).'
+      );
+      return;
+    }
+    const cleanTitle =
+      newReelTitle.trim().slice(0, 80) ||
+      `Reel ${parsed.platform === 'instagram' ? 'Instagram' : 'Facebook'} #${current.length + 1}`;
+    const item: SocialReelItem = {
+      id: `reel-${Date.now().toString(36)}`,
+      title: cleanTitle,
+      platform: parsed.platform,
+      url: parsed.canonicalUrl,
+      caption: newReelCaption.trim().slice(0, 140),
+    };
+    onChangeDraft({
+      ...draftConfig,
+      socialReels: [...current, item],
+    });
+    setNewReelUrl('');
+    setNewReelTitle('');
+    setNewReelCaption('');
+  };
+
+  const handleMoveSocialReel = (index: number, direction: -1 | 1) => {
+    const current = draftConfig.socialReels || [];
+    const target = index + direction;
+    if (target < 0 || target >= current.length) return;
+    const updated = [...current];
+    const [moved] = updated.splice(index, 1);
+    updated.splice(target, 0, moved);
+    onChangeDraft({
+      ...draftConfig,
+      socialReels: updated,
+    });
+  };
+
+  const handleDeleteSocialReel = (index: number) => {
+    const current = draftConfig.socialReels || [];
+    onChangeDraft({
+      ...draftConfig,
+      socialReels: current.filter((_, idx) => idx !== index),
+    });
+  };
 
   const updateText = (key: keyof SiteTexts, value: string) => {
     onChangeDraft({
@@ -660,6 +722,144 @@ export function SiteConfigEditorContent({
                 className="w-full px-3 py-2 min-h-[40px] bg-[var(--sk-canvas)] border border-[var(--sk-border)] rounded-xl text-sm text-[var(--sk-text)]"
               />
             </div>
+          </div>
+
+          {/* Reels Carousel Manager (100% free official Instagram & Facebook embeds) */}
+          <div className="pt-4 border-t border-[var(--sk-border)] space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <p className="text-xs font-semibold uppercase tracking-wider text-[var(--sk-primary)] flex items-center gap-1.5">
+                  <Film className="w-3.5 h-3.5" />
+                  <span>Carrusel de Reels (Instagram o Facebook · 100% gratis)</span>
+                </p>
+                <p className="text-[11px] text-[var(--sk-muted)] mt-0.5">
+                  En Instagram o Facebook tocá <strong>Compartir → Copiar enlace</strong> en un Reel público y pegalo aquí (máximo 12). No requiere apps ni servicios pagos.
+                </p>
+              </div>
+              <span className="text-xs font-mono text-[var(--sk-muted)]">
+                {(draftConfig.socialReels || []).length}/12
+              </span>
+            </div>
+
+            <div className="p-3.5 bg-[var(--sk-canvas)] border border-[var(--sk-border)] rounded-xl space-y-2.5">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <div className="sm:col-span-2">
+                  <label className="block text-[11px] font-medium text-[var(--sk-text)] mb-1">
+                    Enlace del Reel público (Instagram o Facebook)
+                  </label>
+                  <input
+                    type="url"
+                    maxLength={400}
+                    value={newReelUrl}
+                    onChange={(e) => setNewReelUrl(e.target.value)}
+                    placeholder="https://www.instagram.com/reel/... o https://www.facebook.com/reel/..."
+                    className="w-full px-3 py-2 min-h-[40px] bg-[var(--sk-surface)] border border-[var(--sk-border)] rounded-xl text-xs font-mono text-[var(--sk-text)]"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-medium text-[var(--sk-text)] mb-1">
+                    Título corto del Reel
+                  </label>
+                  <input
+                    type="text"
+                    maxLength={80}
+                    value={newReelTitle}
+                    onChange={(e) => setNewReelTitle(e.target.value)}
+                    placeholder="Ej: Nueva cartuchera lavanda"
+                    className="w-full px-3 py-2 min-h-[40px] bg-[var(--sk-surface)] border border-[var(--sk-border)] rounded-xl text-xs text-[var(--sk-text)]"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-medium text-[var(--sk-text)] mb-1">
+                    Descripción breve (opcional)
+                  </label>
+                  <input
+                    type="text"
+                    maxLength={140}
+                    value={newReelCaption}
+                    onChange={(e) => setNewReelCaption(e.target.value)}
+                    placeholder="Ej: Mirá el paso a paso en nuestro taller"
+                    className="w-full px-3 py-2 min-h-[40px] bg-[var(--sk-surface)] border border-[var(--sk-border)] rounded-xl text-xs text-[var(--sk-text)]"
+                  />
+                </div>
+              </div>
+
+              {reelFormError && (
+                <p className="text-xs text-[#9E2A4D]">{reelFormError}</p>
+              )}
+
+              <button
+                type="button"
+                onClick={handleAddSocialReel}
+                className="inline-flex items-center gap-1.5 px-4 py-2 min-h-[38px] bg-[var(--sk-primary)] hover:bg-[var(--sk-primary-hover)] text-white text-xs font-medium rounded-xl cursor-pointer"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>Agregar Reel al carrusel</span>
+              </button>
+            </div>
+
+            {(draftConfig.socialReels || []).length > 0 && (
+              <div className="space-y-2">
+                {(draftConfig.socialReels || []).map((reel, idx) => (
+                  <div
+                    key={reel.id}
+                    className="p-2.5 bg-[var(--sk-canvas)] border border-[var(--sk-border)] rounded-xl flex items-center justify-between gap-2"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-2">
+                        <span className="px-2 py-0.5 rounded bg-[var(--sk-surface)] border border-[var(--sk-border)] text-[10px] font-semibold uppercase text-[var(--sk-primary)]">
+                          {reel.platform}
+                        </span>
+                        <p className="text-xs font-semibold text-[var(--sk-text)] truncate">
+                          {reel.title}
+                        </p>
+                      </div>
+                      <p className="text-[11px] font-mono text-[var(--sk-muted)] truncate mt-0.5">
+                        {reel.url}
+                      </p>
+                    </div>
+
+                    <div className="flex items-center gap-1 shrink-0">
+                      <a
+                        href={reel.url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        title="Abrir enlace"
+                        className="w-8 h-8 rounded-lg border border-[var(--sk-border)] bg-[var(--sk-surface)] flex items-center justify-center text-[var(--sk-muted)] hover:text-[var(--sk-primary)]"
+                      >
+                        <ExternalLink className="w-3.5 h-3.5" />
+                      </a>
+                      <button
+                        type="button"
+                        onClick={() => handleMoveSocialReel(idx, -1)}
+                        disabled={idx === 0}
+                        aria-label="Subir reel"
+                        className="w-8 h-8 rounded-lg border border-[var(--sk-border)] bg-[var(--sk-surface)] flex items-center justify-center text-[var(--sk-muted)] disabled:opacity-40 cursor-pointer"
+                      >
+                        <ArrowUp className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleMoveSocialReel(idx, 1)}
+                        disabled={idx === (draftConfig.socialReels || []).length - 1}
+                        aria-label="Bajar reel"
+                        className="w-8 h-8 rounded-lg border border-[var(--sk-border)] bg-[var(--sk-surface)] flex items-center justify-center text-[var(--sk-muted)] disabled:opacity-40 cursor-pointer"
+                      >
+                        <ArrowDown className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteSocialReel(idx)}
+                        aria-label="Quitar reel"
+                        className="w-8 h-8 rounded-lg border border-[#EBC7D3] bg-[#FDF1F4] flex items-center justify-center text-[#9E2A4D] cursor-pointer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
         </div>
       )}
@@ -1386,7 +1586,7 @@ export function SiteConfigEditorContent({
 
             <div className="sm:col-span-2">
               <label className="block text-xs font-medium text-[var(--sk-text)] mb-1.5">
-                Tamaño de fotografía en sección Comunidad / Redes
+                Altura del carrusel de Reels en Comunidad / Redes
               </label>
               <select
                 value={draftConfig.media.socialImageHeight}
@@ -1401,9 +1601,9 @@ export function SiteConfigEditorContent({
                 }
                 className="w-full px-3 py-2.5 min-h-[42px] bg-[var(--sk-canvas)] border border-[var(--sk-border)] rounded-xl text-sm text-[var(--sk-text)]"
               >
-                <option value="compact">Compacta (220 px)</option>
-                <option value="medium">Mediana (320 px)</option>
-                <option value="tall">Alta (420 px)</option>
+                <option value="compact">Compacta (360 px)</option>
+                <option value="medium">Mediana (430 px)</option>
+                <option value="tall">Alta (500 px)</option>
               </select>
             </div>
           </div>

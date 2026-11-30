@@ -26,6 +26,9 @@ import {
   Scissors,
   Loader2,
   AlertCircle,
+  ChevronLeft,
+  ChevronRight,
+  Film,
 } from 'lucide-react';
 import {
   db,
@@ -52,6 +55,7 @@ import {
   WorkshopCheckoutTarget,
 } from './WorkshopCheckoutModal';
 import { getYouTubeEmbedUrl } from '../utils/youtube';
+import { parseAndBuildSocialReelEmbed } from '../utils/socialReels';
 
 interface SocialCommunitySectionProps {
   siteConfig: SiteConfig;
@@ -103,6 +107,7 @@ export function SocialCommunitySection({
     SOCIAL_HIGHLIGHTS[0].id
   );
   const [copiedUrl, setCopiedUrl] = useState(false);
+  const [activeReelIndex, setActiveReelIndex] = useState(0);
 
   // Workshops & Student Entitlements
   const [workshops, setWorkshops] = useState<Workshop[]>([]);
@@ -320,12 +325,35 @@ export function SocialCommunitySection({
     siteConfig.texts.whatsappGreeting
   );
 
-  const imageHeightClass =
+  const reelCards = useMemo(() => {
+    return (siteConfig.socialReels || [])
+      .map((reel) => {
+        const parsed = parseAndBuildSocialReelEmbed(reel.url);
+        if (!parsed) return null;
+        return {
+          ...reel,
+          platform: parsed.platform,
+          canonicalUrl: parsed.canonicalUrl,
+          embedUrl: parsed.embedUrl,
+        };
+      })
+      .filter((item): item is NonNullable<typeof item> => item !== null);
+  }, [siteConfig.socialReels]);
+
+  useEffect(() => {
+    if (activeReelIndex >= reelCards.length && reelCards.length > 0) {
+      setActiveReelIndex(0);
+    }
+  }, [activeReelIndex, reelCards.length]);
+
+  const currentReel = reelCards[activeReelIndex] || null;
+
+  const reelFrameHeightClass =
     siteConfig.media.socialImageHeight === 'compact'
-      ? 'h-52 sm:h-56'
+      ? 'h-[360px]'
       : siteConfig.media.socialImageHeight === 'tall'
-        ? 'h-72 sm:h-[420px]'
-        : 'h-64 sm:h-80 lg:h-full min-h-[260px]';
+        ? 'h-[500px]'
+        : 'h-[430px]';
 
   const visibleWorkshops = workshops.filter((w) => w.active || canEdit);
   const includedCount = visibleWorkshops.filter(
@@ -469,15 +497,147 @@ export function SocialCommunitySection({
             </div>
 
             <div className="lg:col-span-5">
-              <div
-                className={`${imageHeightClass} rounded-2xl overflow-hidden border border-[var(--sk-border)] bg-[var(--sk-canvas)]`}
-              >
-                <SafeImage
-                  src={activeHighlight.imageUrl}
-                  alt={activeHighlight.title}
-                  fallbackTitle={activeHighlight.label}
-                  className="w-full h-full object-cover"
-                />
+              <div className="h-full rounded-2xl border border-[var(--sk-border)] bg-[var(--sk-canvas)] p-4 sm:p-5 flex flex-col justify-between gap-4">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <p className="text-[11px] font-semibold uppercase tracking-wider text-[var(--sk-primary)] flex items-center gap-1.5">
+                      <Film className="w-3.5 h-3.5 shrink-0" />
+                      <span>Reels del Taller</span>
+                    </p>
+                    <h3 className="font-display text-2xl font-semibold text-[var(--sk-text)] truncate">
+                      {currentReel
+                        ? currentReel.title
+                        : `Novedades en ${siteConfig.texts.instagramHandle}`}
+                    </h3>
+                  </div>
+
+                  {reelCards.length > 1 && (
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <button
+                        type="button"
+                        aria-label="Reel anterior"
+                        onClick={() =>
+                          setActiveReelIndex((prev) =>
+                            prev === 0 ? reelCards.length - 1 : prev - 1
+                          )
+                        }
+                        className="w-9 h-9 rounded-xl bg-[var(--sk-surface)] border border-[var(--sk-border)] flex items-center justify-center text-[var(--sk-text)] hover:border-[var(--sk-primary)] cursor-pointer"
+                      >
+                        <ChevronLeft className="w-4 h-4" />
+                      </button>
+                      <button
+                        type="button"
+                        aria-label="Reel siguiente"
+                        onClick={() =>
+                          setActiveReelIndex(
+                            (prev) => (prev + 1) % reelCards.length
+                          )
+                        }
+                        className="w-9 h-9 rounded-xl bg-[var(--sk-surface)] border border-[var(--sk-border)] flex items-center justify-center text-[var(--sk-text)] hover:border-[var(--sk-primary)] cursor-pointer"
+                      >
+                        <ChevronRight className="w-4 h-4" />
+                      </button>
+                    </div>
+                  )}
+                </div>
+
+                {currentReel ? (
+                  <>
+                    <div className="flex justify-center">
+                      <div
+                        className={`w-full max-w-[310px] ${reelFrameHeightClass} rounded-2xl overflow-hidden border border-[var(--sk-border)] bg-[var(--sk-surface)]`}
+                      >
+                        <iframe
+                          key={currentReel.id}
+                          src={currentReel.embedUrl}
+                          title={currentReel.title}
+                          className="w-full h-full border-0"
+                          allow="autoplay; clipboard-write; encrypted-media; picture-in-picture; web-share"
+                          allowFullScreen
+                          loading="lazy"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="space-y-2.5 pt-2 border-t border-[var(--sk-border)]">
+                      {currentReel.caption && (
+                        <p className="text-xs text-[var(--sk-muted)] leading-relaxed">
+                          {currentReel.caption}
+                        </p>
+                      )}
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-2">
+                          <span className="px-2.5 py-1 rounded-lg bg-[var(--sk-surface)] border border-[var(--sk-border)] text-[11px] font-medium text-[var(--sk-primary)] capitalize">
+                            {currentReel.platform}
+                          </span>
+                          {reelCards.length > 1 && (
+                            <div className="flex items-center gap-1.5">
+                              {reelCards.map((item, idx) => (
+                                <button
+                                  key={item.id}
+                                  type="button"
+                                  aria-label={`Ver reel ${idx + 1}: ${item.title}`}
+                                  onClick={() => setActiveReelIndex(idx)}
+                                  className={`h-2 rounded-full transition-all cursor-pointer ${
+                                    idx === activeReelIndex
+                                      ? 'w-5 bg-[var(--sk-primary)]'
+                                      : 'w-2 bg-[var(--sk-border)] hover:bg-[var(--sk-muted)]'
+                                  }`}
+                                />
+                              ))}
+                            </div>
+                          )}
+                        </div>
+
+                        <a
+                          href={currentReel.canonicalUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--sk-primary)] hover:underline"
+                        >
+                          <span>Abrir en {currentReel.platform}</span>
+                          <ExternalLink className="w-3.5 h-3.5" />
+                        </a>
+                      </div>
+                    </div>
+                  </>
+                ) : (
+                  <div className="flex-1 min-h-[280px] rounded-xl border border-dashed border-[var(--sk-border)] bg-[var(--sk-surface)] p-6 flex flex-col items-center justify-center text-center gap-3">
+                    <div className="w-12 h-12 rounded-2xl bg-[var(--sk-canvas)] border border-[var(--sk-border)] flex items-center justify-center text-[var(--sk-primary)]">
+                      <Film className="w-6 h-6" />
+                    </div>
+                    <div className="space-y-1 max-w-xs">
+                      <p className="text-sm font-semibold text-[var(--sk-text)]">
+                        Carrusel de Reels listo para vincular
+                      </p>
+                      <p className="text-xs text-[var(--sk-muted)] leading-relaxed">
+                        Pegá enlaces públicos de Reels de Instagram o Facebook para mostrarlos directamente aquí sin costo.
+                      </p>
+                    </div>
+                    <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+                      {canEdit ? (
+                        <button
+                          type="button"
+                          onClick={() => onEditSection('texts')}
+                          className="inline-flex items-center gap-1.5 px-4 py-2 min-h-[40px] bg-[var(--sk-primary)] hover:bg-[var(--sk-primary-hover)] text-white text-xs font-medium rounded-xl cursor-pointer"
+                        >
+                          <Pencil className="w-3.5 h-3.5" />
+                          <span>Agregar Reels ahora</span>
+                        </button>
+                      ) : (
+                        <a
+                          href={siteConfig.texts.instagramUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1.5 px-4 py-2 min-h-[40px] bg-[var(--sk-primary)] hover:bg-[var(--sk-primary-hover)] text-white text-xs font-medium rounded-xl"
+                        >
+                          <Instagram className="w-3.5 h-3.5" />
+                          <span>Ver Reels en {siteConfig.texts.instagramHandle}</span>
+                        </a>
+                      )}
+                    </div>
+                  </div>
+                )}
               </div>
             </div>
           </div>
