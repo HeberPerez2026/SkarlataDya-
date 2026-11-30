@@ -15,8 +15,15 @@ export type UserRole = 'superadmin' | 'admin' | 'customer';
 
 export type DisplayFontOption =
   | 'Caveat'
+  | 'Pacifico'
   | 'Cormorant Garamond'
-  | 'Plus Jakarta Sans';
+  | 'Playfair Display'
+  | 'Lora'
+  | 'Plus Jakarta Sans'
+  | 'Montserrat';
+
+export type BodyFontOption = 'Plus Jakarta Sans' | 'Lora' | 'Montserrat';
+export type HeroTitleSizeOption = 'compact' | 'normal' | 'large';
 
 export type BannerHeightOption = 'natural' | 'compact' | 'medium' | 'tall';
 export type BannerFitOption = 'contain' | 'cover';
@@ -55,6 +62,10 @@ export interface TrustPillar {
 }
 
 export interface SiteTexts {
+  announcementText: string;
+  navCatalogLabel: string;
+  navCommunityLabel: string;
+  navOrdersLabel: string;
   heroKicker: string;
   heroTitle: string;
   heroSubtitle: string;
@@ -70,8 +81,11 @@ export interface SiteTexts {
   trust4Desc: string;
   catalogKicker: string;
   catalogTitle: string;
+  catalogSubtitle: string;
+  searchPlaceholder: string;
   socialKicker: string;
   socialTitle: string;
+  socialDescription: string;
   instagramHandle: string;
   instagramUrl: string;
   facebookName: string;
@@ -79,17 +93,23 @@ export interface SiteTexts {
   whatsappNumber: string;
   whatsappGreeting: string;
   footerSubtitle: string;
+  footerNote: string;
 }
 
 export interface SiteConfig {
   brandName: string;
   displayFont: DisplayFontOption;
+  bodyFont: BodyFontOption;
+  heroTitleSize: HeroTitleSizeOption;
   theme: SiteTheme;
   media: SiteMediaConfig;
   texts: SiteTexts;
   categories: string[];
   shippingCost: number;
   freeShippingThreshold: number;
+  mpConnected?: boolean;
+  mpNickname?: string;
+  mpSellerId?: string;
   updatedBy?: string;
   updatedAt?: unknown;
 }

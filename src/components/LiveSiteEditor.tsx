@@ -21,18 +21,23 @@ import {
 import {
   BannerFitOption,
   BannerHeightOption,
+  BodyFontOption,
   DisplayFontOption,
   GridColumnsOption,
+  HeroTitleSizeOption,
   ProductAspectOption,
   SiteConfig,
   SiteTexts,
   SiteTheme,
   SocialHeightOption,
 } from '../types';
-import { THEME_PRESETS } from '../data/defaultSiteConfig';
 import {
-  PRESET_PRODUCT_IMAGES,
-  TOP_BANNER_IMAGE_URL,
+  BODY_FONT_OPTIONS,
+  DISPLAY_FONT_OPTIONS,
+  THEME_PRESETS,
+} from '../data/defaultSiteConfig';
+import {
+  PRESET_BANNER_IMAGES,
   buildWhatsAppUrl,
   formatCurrency,
 } from '../data/starterCatalog';
@@ -269,6 +274,65 @@ export function SiteConfigEditorContent({
       {/* PANEL 1: TEXTS */}
       {activeTab === 'texts' && (
         <div className="space-y-4">
+          <div className="p-3.5 bg-[var(--sk-canvas)] border border-[var(--sk-border)] rounded-xl space-y-3">
+            <p className="text-xs font-semibold uppercase tracking-wider text-[var(--sk-primary)]">
+              Barra superior y menú de navegación
+            </p>
+            <div>
+              <label className="block text-xs font-medium text-[var(--sk-text)] mb-1">
+                Cinta de aviso superior (opcional, dejá vacío para ocultarla)
+              </label>
+              <input
+                type="text"
+                maxLength={140}
+                value={draftConfig.texts.announcementText}
+                onChange={(e) => updateText('announcementText', e.target.value)}
+                placeholder="Ej: Envíos a todo el país · Pedidos personalizados"
+                className="w-full px-3 py-2 min-h-[38px] bg-[var(--sk-surface)] border border-[var(--sk-border)] rounded-xl text-xs text-[var(--sk-text)] focus:outline-none focus:border-[var(--sk-primary)]"
+              />
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+              <div>
+                <label className="block text-[11px] font-medium text-[var(--sk-muted)] mb-1">
+                  Enlace Catálogo
+                </label>
+                <input
+                  type="text"
+                  maxLength={40}
+                  value={draftConfig.texts.navCatalogLabel}
+                  onChange={(e) => updateText('navCatalogLabel', e.target.value)}
+                  className="w-full px-2.5 py-1.5 bg-[var(--sk-surface)] border border-[var(--sk-border)] rounded-lg text-xs text-[var(--sk-text)]"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-medium text-[var(--sk-muted)] mb-1">
+                  Enlace Comunidad
+                </label>
+                <input
+                  type="text"
+                  maxLength={40}
+                  value={draftConfig.texts.navCommunityLabel}
+                  onChange={(e) =>
+                    updateText('navCommunityLabel', e.target.value)
+                  }
+                  className="w-full px-2.5 py-1.5 bg-[var(--sk-surface)] border border-[var(--sk-border)] rounded-lg text-xs text-[var(--sk-text)]"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-medium text-[var(--sk-muted)] mb-1">
+                  Enlace Pedidos
+                </label>
+                <input
+                  type="text"
+                  maxLength={40}
+                  value={draftConfig.texts.navOrdersLabel}
+                  onChange={(e) => updateText('navOrdersLabel', e.target.value)}
+                  className="w-full px-2.5 py-1.5 bg-[var(--sk-surface)] border border-[var(--sk-border)] rounded-lg text-xs text-[var(--sk-text)]"
+                />
+              </div>
+            </div>
+          </div>
+
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
               <label className="block text-xs font-medium text-[var(--sk-text)] mb-1">
@@ -310,6 +374,50 @@ export function SiteConfigEditorContent({
               onChange={(e) => updateText('heroTitle', e.target.value)}
               className="w-full px-3 py-2 min-h-[40px] bg-[var(--sk-canvas)] border border-[var(--sk-border)] rounded-xl text-sm text-[var(--sk-text)] focus:outline-none focus:border-[var(--sk-primary)]"
             />
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label className="block text-xs font-medium text-[var(--sk-text)] mb-1">
+                Tipografía del título de página
+              </label>
+              <select
+                value={draftConfig.displayFont}
+                onChange={(e) =>
+                  onChangeDraft({
+                    ...draftConfig,
+                    displayFont: e.target.value as DisplayFontOption,
+                  })
+                }
+                className="w-full px-3 py-2 min-h-[40px] bg-[var(--sk-canvas)] border border-[var(--sk-border)] rounded-xl text-sm text-[var(--sk-text)] focus:outline-none focus:border-[var(--sk-primary)] cursor-pointer"
+              >
+                {DISPLAY_FONT_OPTIONS.map((fontOpt) => (
+                  <option key={fontOpt.id} value={fontOpt.id}>
+                    {fontOpt.label} — {fontOpt.tag}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-[var(--sk-text)] mb-1">
+                Tamaño del título principal
+              </label>
+              <select
+                value={draftConfig.heroTitleSize}
+                onChange={(e) =>
+                  onChangeDraft({
+                    ...draftConfig,
+                    heroTitleSize: e.target.value as HeroTitleSizeOption,
+                  })
+                }
+                className="w-full px-3 py-2 min-h-[40px] bg-[var(--sk-canvas)] border border-[var(--sk-border)] rounded-xl text-sm text-[var(--sk-text)] focus:outline-none focus:border-[var(--sk-primary)] cursor-pointer"
+              >
+                <option value="compact">Compacto</option>
+                <option value="normal">Normal (equilibrado)</option>
+                <option value="large">Grande (protagonista)</option>
+              </select>
+            </div>
           </div>
 
           <div>
@@ -416,6 +524,32 @@ export function SiteConfigEditorContent({
             </div>
             <div>
               <label className="block text-xs font-medium text-[var(--sk-text)] mb-1">
+                Subtítulo del catálogo
+              </label>
+              <input
+                type="text"
+                maxLength={180}
+                value={draftConfig.texts.catalogSubtitle}
+                onChange={(e) => updateText('catalogSubtitle', e.target.value)}
+                className="w-full px-3 py-2 min-h-[40px] bg-[var(--sk-canvas)] border border-[var(--sk-border)] rounded-xl text-sm text-[var(--sk-text)]"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-[var(--sk-text)] mb-1">
+                Texto del buscador del catálogo
+              </label>
+              <input
+                type="text"
+                maxLength={80}
+                value={draftConfig.texts.searchPlaceholder}
+                onChange={(e) =>
+                  updateText('searchPlaceholder', e.target.value)
+                }
+                className="w-full px-3 py-2 min-h-[40px] bg-[var(--sk-canvas)] border border-[var(--sk-border)] rounded-xl text-sm text-[var(--sk-text)]"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-[var(--sk-text)] mb-1">
                 Epígrafe comunidad / redes
               </label>
               <input
@@ -435,6 +569,20 @@ export function SiteConfigEditorContent({
                 maxLength={120}
                 value={draftConfig.texts.socialTitle}
                 onChange={(e) => updateText('socialTitle', e.target.value)}
+                className="w-full px-3 py-2 min-h-[40px] bg-[var(--sk-canvas)] border border-[var(--sk-border)] rounded-xl text-sm text-[var(--sk-text)]"
+              />
+            </div>
+            <div className="sm:col-span-2">
+              <label className="block text-xs font-medium text-[var(--sk-text)] mb-1">
+                Descripción sección comunidad / redes
+              </label>
+              <input
+                type="text"
+                maxLength={220}
+                value={draftConfig.texts.socialDescription}
+                onChange={(e) =>
+                  updateText('socialDescription', e.target.value)
+                }
                 className="w-full px-3 py-2 min-h-[40px] bg-[var(--sk-canvas)] border border-[var(--sk-border)] rounded-xl text-sm text-[var(--sk-text)]"
               />
             </div>
@@ -486,7 +634,7 @@ export function SiteConfigEditorContent({
                 className="w-full px-3 py-2 min-h-[40px] bg-[var(--sk-canvas)] border border-[var(--sk-border)] rounded-xl text-xs font-mono text-[var(--sk-text)]"
               />
             </div>
-            <div className="sm:col-span-2">
+            <div>
               <label className="block text-xs font-medium text-[var(--sk-text)] mb-1">
                 Texto del pie de página (Footer)
               </label>
@@ -495,6 +643,18 @@ export function SiteConfigEditorContent({
                 maxLength={140}
                 value={draftConfig.texts.footerSubtitle}
                 onChange={(e) => updateText('footerSubtitle', e.target.value)}
+                className="w-full px-3 py-2 min-h-[40px] bg-[var(--sk-canvas)] border border-[var(--sk-border)] rounded-xl text-sm text-[var(--sk-text)]"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-[var(--sk-text)] mb-1">
+                Nota adicional del pie (Footer)
+              </label>
+              <input
+                type="text"
+                maxLength={140}
+                value={draftConfig.texts.footerNote}
+                onChange={(e) => updateText('footerNote', e.target.value)}
                 className="w-full px-3 py-2 min-h-[40px] bg-[var(--sk-canvas)] border border-[var(--sk-border)] rounded-xl text-sm text-[var(--sk-text)]"
               />
             </div>
@@ -658,16 +818,10 @@ export function SiteConfigEditorContent({
         <div className="space-y-5">
           <div>
             <label className="block text-xs font-semibold uppercase tracking-wider text-[var(--sk-primary)] mb-2">
-              Tipografía principal de títulos
+              Tipografía principal de títulos (7 estilos)
             </label>
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-              {(
-                [
-                  { id: 'Caveat', label: 'Caveat (Manuscrita banner)' },
-                  { id: 'Cormorant Garamond', label: 'Cormorant (Editorial)' },
-                  { id: 'Plus Jakarta Sans', label: 'Jakarta Sans (Moderna)' },
-                ] as { id: DisplayFontOption; label: string }[]
-              ).map((fontOpt) => {
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+              {DISPLAY_FONT_OPTIONS.map((fontOpt) => {
                 const selected = draftConfig.displayFont === fontOpt.id;
                 return (
                   <button
@@ -678,29 +832,94 @@ export function SiteConfigEditorContent({
                     }
                     className={`p-3 rounded-xl border text-left transition-colors cursor-pointer ${
                       selected
-                        ? 'border-[var(--sk-primary)] bg-[var(--sk-canvas)]'
+                        ? 'border-[var(--sk-primary)] bg-[var(--sk-canvas)] ring-1 ring-[var(--sk-primary)]'
                         : 'border-[var(--sk-border)] bg-[var(--sk-surface)]'
                     }`}
                   >
                     <p
                       className="text-xl font-bold text-[var(--sk-text)] leading-tight"
-                      style={{
-                        fontFamily:
-                          fontOpt.id === 'Caveat'
-                            ? '"Caveat", cursive'
-                            : fontOpt.id === 'Cormorant Garamond'
-                              ? '"Cormorant Garamond", serif'
-                              : '"Plus Jakarta Sans", sans-serif',
-                      }}
+                      style={{ fontFamily: fontOpt.stack }}
                     >
-                      Skarlata
+                      {draftConfig.brandName || 'Skarlata DyA'}
                     </p>
-                    <p className="text-[11px] text-[var(--sk-muted)] mt-0.5">
+                    <p className="text-[11px] font-medium text-[var(--sk-text)] mt-1">
                       {fontOpt.label}
+                    </p>
+                    <p className="text-[11px] text-[var(--sk-muted)]">
+                      {fontOpt.tag}
                     </p>
                   </button>
                 );
               })}
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <label className="block text-xs font-semibold uppercase tracking-wider text-[var(--sk-primary)] mb-2">
+                Tamaño del título principal
+              </label>
+              <div className="grid grid-cols-3 gap-2">
+                {(
+                  [
+                    { id: 'compact', label: 'Compacto' },
+                    { id: 'normal', label: 'Normal' },
+                    { id: 'large', label: 'Grande' },
+                  ] as { id: HeroTitleSizeOption; label: string }[]
+                ).map((sizeOpt) => {
+                  const active = draftConfig.heroTitleSize === sizeOpt.id;
+                  return (
+                    <button
+                      key={sizeOpt.id}
+                      type="button"
+                      onClick={() =>
+                        onChangeDraft({
+                          ...draftConfig,
+                          heroTitleSize: sizeOpt.id,
+                        })
+                      }
+                      className={`py-2 px-2.5 rounded-xl border text-xs font-medium cursor-pointer ${
+                        active
+                          ? 'bg-[var(--sk-primary)] border-[var(--sk-primary)] text-white'
+                          : 'bg-[var(--sk-surface)] border-[var(--sk-border)] text-[var(--sk-text)]'
+                      }`}
+                    >
+                      {sizeOpt.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold uppercase tracking-wider text-[var(--sk-primary)] mb-2">
+                Tipografía de textos y descripciones
+              </label>
+              <div className="grid grid-cols-3 gap-2">
+                {BODY_FONT_OPTIONS.map((bodyOpt) => {
+                  const active = draftConfig.bodyFont === bodyOpt.id;
+                  return (
+                    <button
+                      key={bodyOpt.id}
+                      type="button"
+                      onClick={() =>
+                        onChangeDraft({
+                          ...draftConfig,
+                          bodyFont: bodyOpt.id as BodyFontOption,
+                        })
+                      }
+                      style={{ fontFamily: bodyOpt.stack }}
+                      className={`py-2 px-2.5 rounded-xl border text-xs font-medium cursor-pointer truncate ${
+                        active
+                          ? 'bg-[var(--sk-primary)] border-[var(--sk-primary)] text-white'
+                          : 'bg-[var(--sk-surface)] border-[var(--sk-border)] text-[var(--sk-text)]'
+                      }`}
+                    >
+                      {bodyOpt.label.split(' ')[0]}
+                    </button>
+                  );
+                })}
+              </div>
             </div>
           </div>
 
@@ -799,36 +1018,31 @@ export function SiteConfigEditorContent({
               <p className="text-xs text-[#9E2A4D] mb-2">{bannerUploadError}</p>
             )}
 
-            <div className="grid grid-cols-3 sm:grid-cols-6 gap-2 mb-2.5">
-              {[
-                { label: 'Banner Original Skarlata', url: TOP_BANNER_IMAGE_URL },
-                ...PRESET_PRODUCT_IMAGES,
-              ]
-                .slice(0, 6)
-                .map((img) => (
-                  <button
-                    key={img.url}
-                    type="button"
-                    onClick={() =>
-                      onChangeDraft({
-                        ...draftConfig,
-                        media: { ...draftConfig.media, bannerUrl: img.url },
-                      })
-                    }
-                    title={img.label}
-                    className={`aspect-[16/10] rounded-xl overflow-hidden border-2 cursor-pointer ${
-                      draftConfig.media.bannerUrl === img.url
-                        ? 'border-[var(--sk-primary)]'
-                        : 'border-transparent opacity-75 hover:opacity-100'
-                    }`}
-                  >
-                    <SafeImage
-                      src={img.url}
-                      alt={img.label}
-                      className="w-full h-full object-cover"
-                    />
-                  </button>
-                ))}
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 mb-2.5">
+              {PRESET_BANNER_IMAGES.map((img) => (
+                <button
+                  key={img.url}
+                  type="button"
+                  onClick={() =>
+                    onChangeDraft({
+                      ...draftConfig,
+                      media: { ...draftConfig.media, bannerUrl: img.url },
+                    })
+                  }
+                  title={img.label}
+                  className={`aspect-[16/10] rounded-xl overflow-hidden border-2 cursor-pointer ${
+                    draftConfig.media.bannerUrl === img.url
+                      ? 'border-[var(--sk-primary)]'
+                      : 'border-transparent opacity-75 hover:opacity-100'
+                  }`}
+                >
+                  <SafeImage
+                    src={img.url}
+                    alt={img.label}
+                    className="w-full h-full object-cover"
+                  />
+                </button>
+              ))}
             </div>
             <input
               type="text"

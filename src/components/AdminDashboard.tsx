@@ -260,7 +260,12 @@ export function AdminDashboard({
 
   const refreshMpStatus = async () => {
     try {
-      const resp = await fetch('/api/mercadopago/status');
+      const headers: Record<string, string> = {};
+      if (user) {
+        const idToken = await user.getIdToken();
+        headers.Authorization = `Bearer ${idToken}`;
+      }
+      const resp = await fetch('/api/mercadopago/status', { headers });
       if (resp.ok) {
         const data = (await resp.json()) as MercadoPagoStatus;
         setMpStatus(data);
@@ -274,11 +279,46 @@ export function AdminDashboard({
     if (!isAdminAuthorized) return;
     refreshMpStatus();
 
-    const onMessage = (ev: MessageEvent) => {
+    const onMessage = async (ev: MessageEvent) => {
       if (ev.data?.type === 'MP_OAUTH_SUCCESS') {
-        setMpFeedback(
-          `Cuenta conectada: ${ev.data.nickname || ev.data.sellerId || 'Mercado Pago'}`
-        );
+        const sellerId = String(ev.data.sellerId || '').slice(0, 60);
+        const nickname = String(ev.data.nickname || 'Mercado Pago').slice(0, 120);
+        const expiresAt = Number(ev.data.expiresAt) || Date.now() + 86400000;
+        const sealedToken =
+          typeof ev.data.sealedToken === 'string' ? ev.data.sealedToken : '';
+
+        if (user && sealedToken) {
+          try {
+            await setDoc(doc(db, 'integrations', 'mercadopago'), {
+              sellerId,
+              nickname,
+              expiresAt,
+              sealedToken,
+              updatedBy: user.uid,
+              updatedAt: serverTimestamp(),
+            });
+            await setDoc(
+              doc(db, 'site_config', 'main'),
+              {
+                ...draftConfig,
+                mpConnected: true,
+                mpNickname: nickname,
+                mpSellerId: sellerId,
+                updatedBy: user.uid,
+                updatedAt: serverTimestamp(),
+              },
+              { merge: true }
+            );
+          } catch (err) {
+            handleFirestoreError(
+              err,
+              OperationType.WRITE,
+              'integrations/mercadopago'
+            );
+          }
+        }
+
+        setMpFeedback(`Cuenta conectada: ${nickname || sellerId || 'Mercado Pago'}`);
         refreshMpStatus();
       } else if (ev.data?.type === 'MP_OAUTH_ERROR') {
         setMpFeedback(ev.data.error || 'No se pudo completar la autorización.');
@@ -286,7 +326,7 @@ export function AdminDashboard({
     };
     window.addEventListener('message', onMessage);
     return () => window.removeEventListener('message', onMessage);
-  }, [isAdminAuthorized]);
+  }, [isAdminAuthorized, user]);
 
   const handleConnectMercadoPago = async () => {
     if (!user) return;
@@ -301,7 +341,7 @@ export function AdminDashboard({
       if (!resp.ok || !data.url) {
         setMpFeedback(
           data.error ||
-            'Configurá MERCADOPAGO_CLIENT_ID y MERCADOPAGO_CLIENT_SECRET en Secrets.'
+            'Configurá MERCADOPAGO_CLIENT_ID y MERCADOPAGO_CLIENT_SECRET y redeployá.'
         );
         return;
       }
@@ -333,6 +373,23 @@ export function AdminDashboard({
         method: 'POST',
         headers: { Authorization: `Bearer ${idToken}` },
       });
+      try {
+        await deleteDoc(doc(db, 'integrations', 'mercadopago'));
+        await setDoc(
+          doc(db, 'site_config', 'main'),
+          {
+            ...draftConfig,
+            mpConnected: false,
+            mpNickname: '',
+            mpSellerId: '',
+            updatedBy: user.uid,
+            updatedAt: serverTimestamp(),
+          },
+          { merge: true }
+        );
+      } catch {
+        // Ignore if doc did not exist yet
+      }
       if (resp.ok) {
         setMpFeedback('Cuenta de Mercado Pago desvinculada.');
         await refreshMpStatus();
@@ -1065,7 +1122,9 @@ export function AdminDashboard({
                         ? `Conectado a ${mpStatus.nickname || 'Mercado Pago'} (ID ${mpStatus.sellerId || '—'})`
                         : mpStatus?.configured
                           ? 'Credenciales detectadas. Vinculá tu cuenta de vendedor para automatizar cobros.'
-                          : 'Agregá MERCADOPAGO_CLIENT_ID y MERCADOPAGO_CLIENT_SECRET en Secrets y registrá el Redirect URI.'}
+                          : mpStatus === null
+                            ? 'Consultando servidor de Mercado Pago (/api/mercadopago/status)...'
+                            : 'Agregá MERCADOPAGO_CLIENT_ID y MERCADOPAGO_CLIENT_SECRET en Vercel/Secrets y hacé Redeploy para activar las variables.'}
                     </p>
                   </div>
                 </div>

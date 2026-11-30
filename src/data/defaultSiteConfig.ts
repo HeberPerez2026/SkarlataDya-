@@ -1,4 +1,9 @@
-import { DisplayFontOption, SiteConfig, SiteTheme } from '../types';
+import {
+  BodyFontOption,
+  DisplayFontOption,
+  SiteConfig,
+  SiteTheme,
+} from '../types';
 import { SOCIAL_LINKS, TOP_BANNER_IMAGE_URL } from './starterCatalog';
 
 export const DEFAULT_CATEGORIES: string[] = [
@@ -12,6 +17,8 @@ export const DEFAULT_CATEGORIES: string[] = [
 export const DEFAULT_SITE_CONFIG: SiteConfig = {
   brandName: 'Skarlata DyA',
   displayFont: 'Caveat',
+  bodyFont: 'Plus Jakarta Sans',
+  heroTitleSize: 'normal',
   theme: {
     primaryColor: '#7852B2',
     primaryHoverColor: '#603D96',
@@ -36,6 +43,10 @@ export const DEFAULT_SITE_CONFIG: SiteConfig = {
     socialImageHeight: 'medium',
   },
   texts: {
+    announcementText: '',
+    navCatalogLabel: 'Catálogo',
+    navCommunityLabel: 'Comunidad',
+    navOrdersLabel: 'Mis Pedidos',
     heroKicker: 'Organización creativa · Costura útil',
     heroTitle: 'Piezas hechas a mano que simplifican tu rutina diaria',
     heroSubtitle:
@@ -56,8 +67,13 @@ export const DEFAULT_SITE_CONFIG: SiteConfig = {
       'Consultá el avance de confección y despacho desde tu cuenta.',
     catalogKicker: 'Catálogo interactivo',
     catalogTitle: 'Colección hecha a mano',
+    catalogSubtitle:
+      'Piezas únicas confeccionadas por encargo o listas para despachar.',
+    searchPlaceholder: 'Buscar bolsos, estuches...',
     socialKicker: 'Comunidad & Redes Sociales',
     socialTitle: 'Seguí el taller día a día en @skarlatadya',
+    socialDescription:
+      'Conocé nuestras telas nuevas, pedidos personalizados y novedades semanales.',
     instagramHandle: SOCIAL_LINKS.instagramHandle,
     instagramUrl: SOCIAL_LINKS.instagramUrl,
     facebookName: SOCIAL_LINKS.facebookName,
@@ -66,10 +82,14 @@ export const DEFAULT_SITE_CONFIG: SiteConfig = {
     whatsappGreeting:
       'Hola Skarlata DyA! Quiero consultar por un diseño personalizado.',
     footerSubtitle: 'Diseño artesanal · www.skarlatadya.com.ar',
+    footerNote: 'Hecho con dedicación en Argentina',
   },
   categories: DEFAULT_CATEGORIES,
   shippingCost: 4500,
   freeShippingThreshold: 45000,
+  mpConnected: false,
+  mpNickname: '',
+  mpSellerId: '',
 };
 
 export const THEME_PRESETS: { name: string; theme: SiteTheme }[] = [
@@ -121,19 +141,124 @@ export const THEME_PRESETS: { name: string; theme: SiteTheme }[] = [
   },
 ];
 
+export const DISPLAY_FONT_OPTIONS: {
+  id: DisplayFontOption;
+  label: string;
+  tag: string;
+  stack: string;
+}[] = [
+  {
+    id: 'Caveat',
+    label: 'Caveat',
+    tag: 'Manuscrita del banner',
+    stack: '"Caveat", cursive',
+  },
+  {
+    id: 'Pacifico',
+    label: 'Pacifico',
+    tag: 'Cursiva artesanal suave',
+    stack: '"Pacifico", cursive',
+  },
+  {
+    id: 'Cormorant Garamond',
+    label: 'Cormorant Garamond',
+    tag: 'Editorial elegante',
+    stack: '"Cormorant Garamond", Georgia, serif',
+  },
+  {
+    id: 'Playfair Display',
+    label: 'Playfair Display',
+    tag: 'Clásica de alto contraste',
+    stack: '"Playfair Display", Georgia, serif',
+  },
+  {
+    id: 'Lora',
+    label: 'Lora',
+    tag: 'Serif cálida y legible',
+    stack: '"Lora", Georgia, serif',
+  },
+  {
+    id: 'Plus Jakarta Sans',
+    label: 'Plus Jakarta Sans',
+    tag: 'Moderna minimalista',
+    stack: '"Plus Jakarta Sans", sans-serif',
+  },
+  {
+    id: 'Montserrat',
+    label: 'Montserrat',
+    tag: 'Geométrica limpia',
+    stack: '"Montserrat", sans-serif',
+  },
+];
+
+export const BODY_FONT_OPTIONS: {
+  id: BodyFontOption;
+  label: string;
+  tag: string;
+  stack: string;
+}[] = [
+  {
+    id: 'Plus Jakarta Sans',
+    label: 'Plus Jakarta Sans',
+    tag: 'Limpia y actual',
+    stack: '"Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif',
+  },
+  {
+    id: 'Montserrat',
+    label: 'Montserrat',
+    tag: 'Clara y geométrica',
+    stack: '"Montserrat", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif',
+  },
+  {
+    id: 'Lora',
+    label: 'Lora',
+    tag: 'Editorial suave',
+    stack: '"Lora", Georgia, serif',
+  },
+];
+
 export const DISPLAY_FONT_STACKS: Record<DisplayFontOption, string> = {
   Caveat: '"Caveat", cursive',
+  Pacifico: '"Pacifico", cursive',
   'Cormorant Garamond': '"Cormorant Garamond", Georgia, serif',
+  'Playfair Display': '"Playfair Display", Georgia, serif',
+  Lora: '"Lora", Georgia, serif',
   'Plus Jakarta Sans': '"Plus Jakarta Sans", sans-serif',
+  Montserrat: '"Montserrat", sans-serif',
+};
+
+export const BODY_FONT_STACKS: Record<BodyFontOption, string> = {
+  'Plus Jakarta Sans':
+    '"Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif',
+  Lora: '"Lora", Georgia, serif',
+  Montserrat:
+    '"Montserrat", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif',
 };
 
 export function mergeWithDefaultSiteConfig(
   partial?: Partial<SiteConfig> | null
 ): SiteConfig {
   if (!partial) return DEFAULT_SITE_CONFIG;
+  const displayFont =
+    partial.displayFont && partial.displayFont in DISPLAY_FONT_STACKS
+      ? partial.displayFont
+      : DEFAULT_SITE_CONFIG.displayFont;
+  const bodyFont =
+    partial.bodyFont && partial.bodyFont in BODY_FONT_STACKS
+      ? partial.bodyFont
+      : DEFAULT_SITE_CONFIG.bodyFont;
+  const heroTitleSize =
+    partial.heroTitleSize === 'compact' ||
+    partial.heroTitleSize === 'normal' ||
+    partial.heroTitleSize === 'large'
+      ? partial.heroTitleSize
+      : DEFAULT_SITE_CONFIG.heroTitleSize;
+
   return {
     brandName: partial.brandName || DEFAULT_SITE_CONFIG.brandName,
-    displayFont: partial.displayFont || DEFAULT_SITE_CONFIG.displayFont,
+    displayFont,
+    bodyFont,
+    heroTitleSize,
     theme: {
       ...DEFAULT_SITE_CONFIG.theme,
       ...(partial.theme || {}),
@@ -158,6 +283,9 @@ export function mergeWithDefaultSiteConfig(
       typeof partial.freeShippingThreshold === 'number'
         ? Math.max(0, partial.freeShippingThreshold)
         : DEFAULT_SITE_CONFIG.freeShippingThreshold,
+    mpConnected: Boolean(partial.mpConnected),
+    mpNickname: partial.mpNickname || '',
+    mpSellerId: partial.mpSellerId || '',
     updatedBy: partial.updatedBy,
     updatedAt: partial.updatedAt,
   };

@@ -201,19 +201,44 @@ service cloud.firestore {
           'texts', 'categories', 'updatedBy', 'updatedAt'
         ]) &&
         data.keys().hasOnly([
-          'brandName', 'displayFont', 'theme', 'media',
-          'texts', 'categories', 'shippingCost', 'freeShippingThreshold',
+          'brandName', 'displayFont', 'bodyFont', 'heroTitleSize',
+          'theme', 'media', 'texts', 'categories',
+          'shippingCost', 'freeShippingThreshold',
+          'mpConnected', 'mpNickname', 'mpSellerId',
           'updatedBy', 'updatedAt'
         ]) &&
         data.brandName is string && data.brandName.size() >= 1 && data.brandName.size() <= 80 &&
-        data.displayFont in ['Caveat', 'Cormorant Garamond', 'Plus Jakarta Sans'] &&
+        data.displayFont in [
+          'Caveat', 'Pacifico', 'Cormorant Garamond',
+          'Playfair Display', 'Lora', 'Plus Jakarta Sans', 'Montserrat'
+        ] &&
+        (!('bodyFont' in data) || data.bodyFont in ['Plus Jakarta Sans', 'Lora', 'Montserrat']) &&
+        (!('heroTitleSize' in data) || data.heroTitleSize in ['compact', 'normal', 'large']) &&
         data.theme is map && data.theme.size() <= 16 &&
         data.media is map && data.media.size() <= 20 &&
-        data.texts is map && data.texts.size() <= 45 &&
+        data.texts is map && data.texts.size() <= 60 &&
         data.categories is list && data.categories.size() >= 1 && data.categories.size() <= 20 &&
         data.categories[0] is string && data.categories[0].size() >= 2 && data.categories[0].size() <= 40 &&
         (!('shippingCost' in data) || ((data.shippingCost is int || data.shippingCost is float) && data.shippingCost >= 0 && data.shippingCost <= 1000000)) &&
         (!('freeShippingThreshold' in data) || ((data.freeShippingThreshold is int || data.freeShippingThreshold is float) && data.freeShippingThreshold >= 0 && data.freeShippingThreshold <= 50000000)) &&
+        (!('mpConnected' in data) || data.mpConnected is bool) &&
+        (!('mpNickname' in data) || (data.mpNickname is string && data.mpNickname.size() <= 120)) &&
+        (!('mpSellerId' in data) || (data.mpSellerId is string && data.mpSellerId.size() <= 60)) &&
+        isValidId(data.updatedBy) &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidIntegration(data) {
+      return data.keys().hasAll([
+          'sellerId', 'nickname', 'expiresAt', 'sealedToken', 'updatedBy', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'sellerId', 'nickname', 'expiresAt', 'sealedToken', 'updatedBy', 'updatedAt'
+        ]) &&
+        data.sellerId is string && data.sellerId.size() <= 60 &&
+        data.nickname is string && data.nickname.size() <= 120 &&
+        (data.expiresAt is int || data.expiresAt is float) && data.expiresAt >= 0 &&
+        data.sealedToken is string && data.sealedToken.size() >= 10 && data.sealedToken.size() <= 4000 &&
         isValidId(data.updatedBy) &&
         data.updatedAt is timestamp;
     }
@@ -391,7 +416,7 @@ service cloud.firestore {
       allow delete: if isValidId(inviteId) && isSuperAdmin();
     }
 
-    // Live Storefront Configuration (Theme, Texts, Media Sizes, Shipping, Categories)
+    // Live Storefront Configuration (Theme, Fonts, Texts, Media Sizes, Shipping, Categories, Public MP Status)
     match /site_config/{configId} {
       allow get: if isValidId(configId) && configId == 'main';
       allow list: if false;
@@ -411,6 +436,32 @@ service cloud.firestore {
         incoming().updatedAt == request.time;
 
       allow delete: if false;
+    }
+
+    // Sealed OAuth Integration Credentials (AES-256-GCM encrypted server-side)
+    match /integrations/{integrationId} {
+      allow get: if isValidId(integrationId) &&
+        integrationId == 'mercadopago' &&
+        isVerifiedUser();
+      allow list: if false;
+
+      allow create: if isValidId(integrationId) &&
+        integrationId == 'mercadopago' &&
+        isAdmin() &&
+        isValidIntegration(incoming()) &&
+        incoming().updatedBy == request.auth.uid &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isValidId(integrationId) &&
+        integrationId == 'mercadopago' &&
+        isAdmin() &&
+        isValidIntegration(incoming()) &&
+        incoming().updatedBy == request.auth.uid &&
+        incoming().updatedAt == request.time;
+
+      allow delete: if isValidId(integrationId) &&
+        integrationId == 'mercadopago' &&
+        isAdmin();
     }
   }
 }

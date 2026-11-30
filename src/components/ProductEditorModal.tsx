@@ -3,10 +3,7 @@ import { doc, serverTimestamp, setDoc, updateDoc } from 'firebase/firestore';
 import { Upload, X, Check } from 'lucide-react';
 import { db, handleFirestoreError, OperationType } from '../firebase';
 import { Product, ProductCategory } from '../types';
-import {
-  FABRIC_COLOR_HEX,
-  PRESET_PRODUCT_IMAGES,
-} from '../data/starterCatalog';
+import { FABRIC_COLOR_HEX } from '../data/starterCatalog';
 import { SafeImage } from './SafeImage';
 
 interface ProductEditorModalProps {
@@ -103,7 +100,7 @@ export function ProductEditorModal({
     description: '',
     price: '25000',
     stock: '5',
-    imageUrl: PRESET_PRODUCT_IMAGES[0].url,
+    imageUrl: '',
     colors: ['Lavanda Pastel', 'Ciruela Ahumado'],
     customizable: true,
     featured: false,
@@ -151,7 +148,7 @@ export function ProductEditorModal({
         description: '',
         price: '25000',
         stock: '5',
-        imageUrl: PRESET_PRODUCT_IMAGES[0].url,
+        imageUrl: '',
         colors: ['Lavanda Pastel', 'Ciruela Ahumado'],
         customizable: true,
         featured: false,
@@ -226,7 +223,13 @@ export function ProductEditorModal({
     const cleanColors =
       form.colors.length > 0 ? form.colors.slice(0, 8) : ['Lavanda Pastel'];
 
-    if (cleanName.length < 2 || cleanDesc.length < 5 || !cleanImage) return;
+    if (cleanName.length < 2 || cleanDesc.length < 5) return;
+    if (!cleanImage) {
+      setUploadError(
+        'Subí una foto desde tu dispositivo o pegá una URL válida.'
+      );
+      return;
+    }
 
     setSaving(true);
     try {
@@ -445,10 +448,11 @@ export function ProductEditorModal({
             )}
 
             <div className="flex items-center gap-3">
-              <div className="w-20 h-20 rounded-xl overflow-hidden border border-[var(--sk-border)] bg-[var(--sk-canvas)] shrink-0">
+              <div className="w-24 h-24 rounded-xl overflow-hidden border border-[var(--sk-border)] bg-[var(--sk-canvas)] shrink-0">
                 <SafeImage
                   src={form.imageUrl}
                   alt={form.name || 'Vista previa'}
+                  fallbackTitle={form.name || 'Sin foto'}
                   className="w-full h-full object-cover"
                   style={{
                     objectPosition: `${form.imagePosX}% ${form.imagePosY}%`,
@@ -456,48 +460,28 @@ export function ProductEditorModal({
                 />
               </div>
 
-              <div className="flex-1 grid grid-cols-3 sm:grid-cols-6 gap-2">
-                {PRESET_PRODUCT_IMAGES.map((preset) => (
-                  <button
-                    key={preset.url}
-                    type="button"
-                    onClick={() => {
-                      setLocalFileLabel('');
-                      setForm({ ...form, imageUrl: preset.url });
-                    }}
-                    title={preset.label}
-                    className={`aspect-square rounded-xl overflow-hidden border-2 cursor-pointer ${
-                      form.imageUrl === preset.url
-                        ? 'border-[var(--sk-primary)]'
-                        : 'border-transparent opacity-75 hover:opacity-100'
-                    }`}
-                  >
-                    <SafeImage
-                      src={preset.url}
-                      alt={preset.label}
-                      className="w-full h-full object-cover"
-                    />
-                  </button>
-                ))}
+              <div className="flex-1 space-y-2">
+                <input
+                  type="text"
+                  maxLength={350000}
+                  value={form.imageUrl.startsWith('data:') ? '' : form.imageUrl}
+                  onChange={(e) => {
+                    setUploadError('');
+                    setLocalFileLabel('');
+                    setForm({ ...form, imageUrl: e.target.value });
+                  }}
+                  placeholder={
+                    form.imageUrl.startsWith('data:')
+                      ? 'Foto local cargada y optimizada (o pegá una URL https://... para reemplazarla)'
+                      : 'Pegá una URL https://... o usá "Subir foto desde archivo local"'
+                  }
+                  className="w-full px-3.5 py-2 min-h-[40px] bg-[var(--sk-canvas)] border border-[var(--sk-border)] rounded-xl text-xs font-mono text-[var(--sk-text)] focus:outline-none focus:border-[var(--sk-primary)]"
+                />
+                <p className="text-[11px] text-[var(--sk-muted)]">
+                  Podés subir fotos directamente desde tu compu o celular en JPG, PNG o WebP.
+                </p>
               </div>
             </div>
-
-            <input
-              type="text"
-              required
-              maxLength={350000}
-              value={form.imageUrl.startsWith('data:') ? '' : form.imageUrl}
-              onChange={(e) => {
-                setLocalFileLabel('');
-                setForm({ ...form, imageUrl: e.target.value });
-              }}
-              placeholder={
-                form.imageUrl.startsWith('data:')
-                  ? 'Foto local cargada y optimizada (o pegá una URL https://... para reemplazarla)'
-                  : 'Pegá una URL https://... o subí una foto local arriba'
-              }
-              className="w-full px-3.5 py-2 min-h-[40px] bg-[var(--sk-canvas)] border border-[var(--sk-border)] rounded-xl text-xs font-mono text-[var(--sk-text)] focus:outline-none focus:border-[var(--sk-primary)]"
-            />
           </div>
 
           <div>

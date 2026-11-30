@@ -238,6 +238,11 @@ export function CatalogSection({
             <h2 className="font-display text-3xl sm:text-4xl font-semibold text-[var(--sk-text)] [text-wrap:balance]">
               {siteConfig.texts.catalogTitle}
             </h2>
+            {siteConfig.texts.catalogSubtitle?.trim() && (
+              <p className="text-sm text-[var(--sk-muted)] mt-1">
+                {siteConfig.texts.catalogSubtitle}
+              </p>
+            )}
           </div>
 
           <div className="flex flex-wrap items-center gap-2.5">
@@ -325,7 +330,10 @@ export function CatalogSection({
                 type="search"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Buscar bolsos, estuches..."
+                placeholder={
+                  siteConfig.texts.searchPlaceholder ||
+                  'Buscar bolsos, estuches...'
+                }
                 aria-label="Buscar productos"
                 className="w-full pl-10 pr-3.5 py-2 min-h-[42px] bg-[var(--sk-surface)] border border-[var(--sk-border)] rounded-xl text-sm text-[var(--sk-text)] placeholder:text-[var(--sk-muted)]/70 focus:outline-none focus:border-[var(--sk-primary)]"
               />

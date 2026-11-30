@@ -10,6 +10,10 @@ import { AppView } from '../types';
 
 interface NavbarProps {
   brandName: string;
+  announcementText?: string;
+  navCatalogLabel?: string;
+  navCommunityLabel?: string;
+  navOrdersLabel?: string;
   activeView: AppView;
   onNavigate: (view: AppView, sectionId?: string) => void;
   cartCount: number;
@@ -21,6 +25,10 @@ interface NavbarProps {
 
 export function Navbar({
   brandName,
+  announcementText = '',
+  navCatalogLabel = 'Catálogo',
+  navCommunityLabel = 'Comunidad',
+  navOrdersLabel = 'Mis Pedidos',
   activeView,
   onNavigate,
   cartCount,
@@ -38,6 +46,11 @@ export function Navbar({
 
   return (
     <>
+      {announcementText.trim() && (
+        <div className="bg-[var(--sk-primary)] text-white text-[11px] sm:text-xs font-medium text-center py-1.5 px-4">
+          {announcementText}
+        </div>
+      )}
       <header className="sticky top-0 z-40 h-14 md:h-16 bg-[var(--sk-surface)]/95 backdrop-blur-md border-b border-[var(--sk-border)]">
         <div className="max-w-6xl mx-auto h-full px-4 sm:px-6 flex items-center justify-between gap-4 sm:gap-8">
           {/* Zone 1: Single-element display wordmark */}
@@ -59,21 +72,21 @@ export function Navbar({
               onClick={() => onNavigate('store', 'catalogo')}
               className={navLinkClass(activeView === 'store')}
             >
-              Catálogo
+              {navCatalogLabel}
             </button>
             <button
               type="button"
               onClick={() => onNavigate('store', 'comunidad')}
               className={navLinkClass(false)}
             >
-              Comunidad
+              {navCommunityLabel}
             </button>
             <button
               type="button"
               onClick={() => onNavigate('orders')}
               className={navLinkClass(activeView === 'orders')}
             >
-              Mis Pedidos
+              {navOrdersLabel}
             </button>
             <button
               type="button"

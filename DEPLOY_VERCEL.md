@@ -15,7 +15,7 @@
 ## 2. Desplegar en Vercel
 1. Ingresá a **vercel.com** con tu cuenta de GitHub y hacé clic en **Add New → Project**.
 2. Seleccioná el repositorio `skarlatadya-web`.
-3. Vercel detectará automáticamente la configuración de `vercel.json` (`Framework: Vite`, `Build Command: npm run build`, `Output Directory: dist`).
+3. Vercel detectará automáticamente la configuración de `vercel.json` (`Framework: Vite`, `Build Command: npm run build`, `Output Directory: dist`) y desplegará la función serverless `/api/index` para Mercado Pago OAuth.
 4. Hacé clic en **Deploy**.
 
 ## 3. Conectar el dominio www.skarlatadya.com.ar
@@ -34,3 +34,12 @@ Para que el inicio de sesión con Google (clientes y Panel Admin) funcione en tu
    - `www.skarlatadya.com.ar`
    - `skarlatadya.com.ar`
    - Tu URL `.vercel.app` asignada por Vercel (si querés probar antes del DNS).
+
+## 5. Configurar Mercado Pago OAuth en Vercel
+1. En Vercel entrá a **Project → Settings → Environment Variables** y asegurate de tener agregadas (para **Production**, **Preview** y **Development**):
+   - `MERCADOPAGO_CLIENT_ID` (App ID / Client ID de tu app en Mercado Pago Developers)
+   - `MERCADOPAGO_CLIENT_SECRET` (Client Secret de tu app en Mercado Pago Developers)
+2. **Importante:** después de guardar o modificar variables de entorno en Vercel, entrá a **Deployments → ... → Redeploy** para que las funciones serverless `/api/*` tomen las nuevas variables.
+3. En **Mercado Pago Developers → Tu aplicación → Redirect URI**, agregá:
+   - `https://www.skarlatadya.com.ar/auth/mercadopago/callback`
+4. Ingresá a **www.skarlatadya.com.ar** → **Panel Admin → Diseño y Sitio** y tocá **Conectar con Mercado Pago**.

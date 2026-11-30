@@ -230,7 +230,15 @@ export function HeroSection({
             <p className="text-xs font-semibold tracking-[0.2em] uppercase text-[var(--sk-primary)] mb-2">
               {texts.heroKicker}
             </p>
-            <h1 className="font-display text-4xl sm:text-5xl lg:text-[3.35rem] font-bold text-[var(--sk-text)] leading-[1.04] mb-3 [text-wrap:balance]">
+            <h1
+              className={`font-display font-bold text-[var(--sk-text)] leading-[1.04] mb-3 [text-wrap:balance] ${
+                siteConfig.heroTitleSize === 'compact'
+                  ? 'text-3xl sm:text-4xl lg:text-[2.65rem]'
+                  : siteConfig.heroTitleSize === 'large'
+                    ? 'text-5xl sm:text-6xl lg:text-[4.15rem]'
+                    : 'text-4xl sm:text-5xl lg:text-[3.35rem]'
+              }`}
+            >
               {texts.heroTitle}
             </h1>
             <p className="text-sm sm:text-base text-[var(--sk-muted)] leading-relaxed">

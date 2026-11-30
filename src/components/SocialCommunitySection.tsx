@@ -69,6 +69,11 @@ export function SocialCommunitySection({
             <h2 className="font-display text-3xl sm:text-4xl font-semibold text-[var(--sk-text)] [text-wrap:balance]">
               {siteConfig.texts.socialTitle}
             </h2>
+            {siteConfig.texts.socialDescription?.trim() && (
+              <p className="text-sm text-[var(--sk-muted)] mt-1 max-w-xl">
+                {siteConfig.texts.socialDescription}
+              </p>
+            )}
           </div>
 
           <div className="flex flex-wrap items-center gap-2.5">

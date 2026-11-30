@@ -27,6 +27,7 @@ import {
 } from './firebase';
 import { buildWhatsAppUrl } from './data/starterCatalog';
 import {
+  BODY_FONT_STACKS,
   DEFAULT_CATEGORIES,
   DEFAULT_SITE_CONFIG,
   DISPLAY_FONT_STACKS,
@@ -172,6 +173,8 @@ function StorefrontApp() {
       JSON.stringify({
         brandName: cfg.brandName,
         displayFont: cfg.displayFont,
+        bodyFont: cfg.bodyFont,
+        heroTitleSize: cfg.heroTitleSize,
         theme: cfg.theme,
         media: cfg.media,
         texts: cfg.texts,
@@ -200,6 +203,10 @@ function StorefrontApp() {
         '--sk-pink': activeSiteConfig.theme.accentPinkColor,
         '--sk-mint': activeSiteConfig.theme.mintColor,
         '--sk-display-font': DISPLAY_FONT_STACKS[activeSiteConfig.displayFont],
+        '--font-display': DISPLAY_FONT_STACKS[activeSiteConfig.displayFont],
+        '--sk-body-font': BODY_FONT_STACKS[activeSiteConfig.bodyFont],
+        '--font-sans': BODY_FONT_STACKS[activeSiteConfig.bodyFont],
+        fontFamily: BODY_FONT_STACKS[activeSiteConfig.bodyFont],
       }) as CSSProperties,
     [activeSiteConfig]
   );
@@ -223,6 +230,8 @@ function StorefrontApp() {
     const payload = {
       brandName: cleanBrand,
       displayFont: draftConfig.displayFont,
+      bodyFont: draftConfig.bodyFont,
+      heroTitleSize: draftConfig.heroTitleSize,
       theme: draftConfig.theme,
       media: {
         ...draftConfig.media,
@@ -237,6 +246,9 @@ function StorefrontApp() {
         0,
         Number(draftConfig.freeShippingThreshold) || 0
       ),
+      mpConnected: Boolean(publishedConfig.mpConnected),
+      mpNickname: publishedConfig.mpNickname || '',
+      mpSellerId: publishedConfig.mpSellerId || '',
       updatedBy: user.uid,
       updatedAt: serverTimestamp(),
     };
@@ -465,6 +477,10 @@ function StorefrontApp() {
     >
       <Navbar
         brandName={activeSiteConfig.brandName}
+        announcementText={activeSiteConfig.texts.announcementText}
+        navCatalogLabel={activeSiteConfig.texts.navCatalogLabel}
+        navCommunityLabel={activeSiteConfig.texts.navCommunityLabel}
+        navOrdersLabel={activeSiteConfig.texts.navOrdersLabel}
         activeView={activeView}
         onNavigate={handleNavigate}
         cartCount={totalCartCount}
@@ -570,6 +586,11 @@ function StorefrontApp() {
             <p className="text-xs text-[var(--sk-muted)] mt-0.5">
               {activeSiteConfig.texts.footerSubtitle}
             </p>
+            {activeSiteConfig.texts.footerNote?.trim() && (
+              <p className="text-[11px] text-[var(--sk-muted)] mt-1">
+                {activeSiteConfig.texts.footerNote}
+              </p>
+            )}
           </div>
 
           <div className="flex flex-wrap items-center gap-4 text-xs font-medium text-[var(--sk-muted)]">

@@ -5,7 +5,27 @@
   "outputDirectory": "dist",
   "rewrites": [
     {
-      "source": "/(.*)",
+      "source": "/api/(.*)",
+      "destination": "/api/index"
+    },
+    {
+      "source": "/auth/mercadopago/callback",
+      "destination": "/api/index"
+    },
+    {
+      "source": "/auth/mercadopago/callback/",
+      "destination": "/api/index"
+    },
+    {
+      "source": "/mp-return",
+      "destination": "/api/index"
+    },
+    {
+      "source": "/mp-return/",
+      "destination": "/api/index"
+    },
+    {
+      "source": "/((?!api/|auth/mercadopago/callback|mp-return).*)",
       "destination": "/index.html"
     }
   ],

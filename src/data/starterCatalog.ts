@@ -1,32 +1,16 @@
 export const TOP_BANNER_IMAGE_URL =
   '/assets/aistudio/IMG-20261127-WA0108_2804d776.jpg';
-export const HERO_IMAGE_URL =
-  '/src/assets/images/hero_workshop_lavender_1795649478549.jpg';
+export const INSTAGRAM_GALLERY_IMAGE_URL =
+  '/assets/aistudio/IMG-20261114-WA0008_8b81c791.jpg';
 
-export const PRESET_PRODUCT_IMAGES = [
+export const PRESET_BANNER_IMAGES = [
   {
-    label: 'Bolso Tote Lavanda',
-    url: '/src/assets/images/product_tote_lilac_1795649478725.jpg',
+    label: 'Banner Principal Skarlata DyA',
+    url: TOP_BANNER_IMAGE_URL,
   },
   {
-    label: 'Cartuchera Bicolor Lila & Rosa',
-    url: '/src/assets/images/product_pouch_organizer_1795649478532.jpg',
-  },
-  {
-    label: 'Estuche Acolchado Botánico',
-    url: '/src/assets/images/product_case_floral_1795649479318.jpg',
-  },
-  {
-    label: 'Set Scrunchies & Monedero',
-    url: '/src/assets/images/product_scrunchie_set_1795649478986.jpg',
-  },
-  {
-    label: 'Kit Organizador 3 Piezas',
-    url: '/src/assets/images/product_travel_kit_1795649479872.jpg',
-  },
-  {
-    label: 'Taller Costura Creativa',
-    url: '/src/assets/images/hero_workshop_lavender_1795649478549.jpg',
+    label: 'Perfil Instagram Skarlata DyA',
+    url: INSTAGRAM_GALLERY_IMAGE_URL,
   },
 ];
 
@@ -61,7 +45,7 @@ export const SOCIAL_HIGHLIGHTS: SocialHighlight[] = [
       'Posibilidad de combinar tela exterior, forro y color de cierre.',
       'Novedades publicadas en Instagram @skarlatadya.',
     ],
-    imageUrl: '/src/assets/images/hero_workshop_lavender_1795649478549.jpg',
+    imageUrl: INSTAGRAM_GALLERY_IMAGE_URL,
   },
   {
     id: 'ustedes',
@@ -74,7 +58,7 @@ export const SOCIAL_HIGHLIGHTS: SocialHighlight[] = [
       'Opciones personalizadas con tus iniciales bordadas.',
       'Etiquetanos en @skarlatadya o Facebook Skarlata Dya.',
     ],
-    imageUrl: '/src/assets/images/product_pouch_organizer_1795649478532.jpg',
+    imageUrl: TOP_BANNER_IMAGE_URL,
   },
   {
     id: 'envios',
@@ -87,7 +71,7 @@ export const SOCIAL_HIGHLIGHTS: SocialHighlight[] = [
       'Piezas disponibles en taller listas para despachar.',
       'Diseños con bordado personalizado confeccionados a pedido.',
     ],
-    imageUrl: '/src/assets/images/product_travel_kit_1795649479872.jpg',
+    imageUrl: TOP_BANNER_IMAGE_URL,
   },
   {
     id: 'como-comprar',
@@ -100,7 +84,7 @@ export const SOCIAL_HIGHLIGHTS: SocialHighlight[] = [
       '2. Completá tus datos y elegí Mercado Pago, tarjeta, transferencia o contra entrega.',
       '3. Seguí el estado de confección y envío desde “Mis Pedidos”.',
     ],
-    imageUrl: '/src/assets/images/product_case_floral_1795649479318.jpg',
+    imageUrl: INSTAGRAM_GALLERY_IMAGE_URL,
   },
 ];
 

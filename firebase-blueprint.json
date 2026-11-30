@@ -360,7 +360,7 @@
     },
     "SiteConfig": {
       "title": "SiteConfig",
-      "description": "Live storefront visual configuration (texts, theme colors, media sizes, shipping, whatsapp, categories).",
+      "description": "Live storefront visual configuration (texts, theme colors, media sizes, shipping, whatsapp, categories, mp status).",
       "type": "object",
       "properties": {
         "brandName": {
@@ -370,7 +370,23 @@
         },
         "displayFont": {
           "type": "string",
-          "enum": ["Caveat", "Cormorant Garamond", "Plus Jakarta Sans"]
+          "enum": [
+            "Caveat",
+            "Pacifico",
+            "Cormorant Garamond",
+            "Playfair Display",
+            "Lora",
+            "Plus Jakarta Sans",
+            "Montserrat"
+          ]
+        },
+        "bodyFont": {
+          "type": "string",
+          "enum": ["Plus Jakarta Sans", "Lora", "Montserrat"]
+        },
+        "heroTitleSize": {
+          "type": "string",
+          "enum": ["compact", "normal", "large"]
         },
         "theme": {
           "type": "object"
@@ -393,6 +409,17 @@
           "type": "number",
           "description": "Subtotal threshold for free shipping (0 disables)."
         },
+        "mpConnected": {
+          "type": "boolean"
+        },
+        "mpNickname": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "mpSellerId": {
+          "type": "string",
+          "maxLength": 60
+        },
         "updatedBy": {
           "type": "string",
           "minLength": 1,
@@ -414,6 +441,40 @@
         "updatedBy",
         "updatedAt"
       ]
+    },
+    "IntegrationConfig": {
+      "title": "IntegrationConfig",
+      "description": "Server-sealed OAuth integration credentials for Mercado Pago.",
+      "type": "object",
+      "properties": {
+        "sellerId": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "nickname": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "expiresAt": {
+          "type": "number"
+        },
+        "sealedToken": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 4000
+        },
+        "updatedBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["sellerId", "nickname", "expiresAt", "sealedToken", "updatedBy", "updatedAt"]
     }
   },
   "firestore": {
@@ -452,6 +513,12 @@
         "$ref": "#/entities/SiteConfig"
       },
       "description": "Publicly readable site theme, texts, media sizes, shipping fees, WhatsApp contact, and categories; writable only by admins and superadmins."
+    },
+    "/integrations/{integrationId}": {
+      "schema": {
+        "$ref": "#/entities/IntegrationConfig"
+      },
+      "description": "AES-256-GCM sealed Mercado Pago OAuth seller tokens; admin-managed and readable by verified users via backend checkout."
     }
   }
 }
