@@ -87,6 +87,21 @@ export const DEFAULT_SITE_CONFIG: SiteConfig = {
   categories: DEFAULT_CATEGORIES,
   shippingCost: 4500,
   freeShippingThreshold: 45000,
+  enabledPaymentMethods: {
+    mercadopago: true,
+    card: true,
+    transfer: true,
+    cod: true,
+  },
+  bankTransferAlias: 'SKARLATA.DYA.COSTURA',
+  bankTransferCbu: '',
+  bankTransferHolder: 'Skarlata DyA',
+  workshopMembershipEnabled: true,
+  workshopMembershipTitle: 'Membresía Taller Creativo Completo',
+  workshopMembershipDescription:
+    'Accedé a todos los videotutoriales de costura creativa para armar tu propio taller desde cero, con guía de moldes, materiales y técnicas de confección.',
+  workshopMembershipPrice: 24900,
+  workshopMembershipDays: 30,
   mpConnected: false,
   mpNickname: '',
   mpSellerId: '',
@@ -283,6 +298,45 @@ export function mergeWithDefaultSiteConfig(
       typeof partial.freeShippingThreshold === 'number'
         ? Math.max(0, partial.freeShippingThreshold)
         : DEFAULT_SITE_CONFIG.freeShippingThreshold,
+    enabledPaymentMethods: {
+      ...DEFAULT_SITE_CONFIG.enabledPaymentMethods,
+      ...(partial.enabledPaymentMethods || {}),
+    },
+    bankTransferAlias:
+      typeof partial.bankTransferAlias === 'string' &&
+      partial.bankTransferAlias.trim().length > 0
+        ? partial.bankTransferAlias
+        : DEFAULT_SITE_CONFIG.bankTransferAlias,
+    bankTransferCbu:
+      typeof partial.bankTransferCbu === 'string'
+        ? partial.bankTransferCbu
+        : DEFAULT_SITE_CONFIG.bankTransferCbu,
+    bankTransferHolder:
+      typeof partial.bankTransferHolder === 'string'
+        ? partial.bankTransferHolder
+        : DEFAULT_SITE_CONFIG.bankTransferHolder,
+    workshopMembershipEnabled:
+      typeof partial.workshopMembershipEnabled === 'boolean'
+        ? partial.workshopMembershipEnabled
+        : DEFAULT_SITE_CONFIG.workshopMembershipEnabled,
+    workshopMembershipTitle:
+      typeof partial.workshopMembershipTitle === 'string' &&
+      partial.workshopMembershipTitle.trim().length > 0
+        ? partial.workshopMembershipTitle
+        : DEFAULT_SITE_CONFIG.workshopMembershipTitle,
+    workshopMembershipDescription:
+      typeof partial.workshopMembershipDescription === 'string'
+        ? partial.workshopMembershipDescription
+        : DEFAULT_SITE_CONFIG.workshopMembershipDescription,
+    workshopMembershipPrice:
+      typeof partial.workshopMembershipPrice === 'number'
+        ? Math.max(0, partial.workshopMembershipPrice)
+        : DEFAULT_SITE_CONFIG.workshopMembershipPrice,
+    workshopMembershipDays:
+      typeof partial.workshopMembershipDays === 'number' &&
+      partial.workshopMembershipDays >= 1
+        ? Math.round(partial.workshopMembershipDays)
+        : DEFAULT_SITE_CONFIG.workshopMembershipDays,
     mpConnected: Boolean(partial.mpConnected),
     mpNickname: partial.mpNickname || '',
     mpSellerId: partial.mpSellerId || '',

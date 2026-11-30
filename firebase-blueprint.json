@@ -157,7 +157,7 @@
         },
         "paymentStatus": {
           "type": "string",
-          "enum": ["paid", "pending"]
+          "enum": ["paid", "pending", "refunded"]
         },
         "paymentLast4": {
           "type": "string",
@@ -167,6 +167,38 @@
           "type": "string",
           "minLength": 3,
           "maxLength": 64
+        },
+        "transferReceiptUrl": {
+          "type": "string",
+          "maxLength": 350000,
+          "description": "Optional compressed data URI or HTTPS URL for customer bank transfer receipt."
+        },
+        "mpPaymentId": {
+          "type": "string",
+          "maxLength": 64,
+          "description": "Numeric Mercado Pago payment ID linked to the order."
+        },
+        "mpReceiptUrl": {
+          "type": "string",
+          "maxLength": 500,
+          "description": "External Mercado Pago receipt/ticket URL when provided by MP."
+        },
+        "mpPaymentMethodType": {
+          "type": "string",
+          "maxLength": 60,
+          "description": "Mercado Pago payment method and type label."
+        },
+        "refundId": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "refundStatus": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "refundedAt": {
+          "type": "string",
+          "format": "date-time"
         },
         "status": {
           "type": "string",
@@ -360,7 +392,7 @@
     },
     "SiteConfig": {
       "title": "SiteConfig",
-      "description": "Live storefront visual configuration (texts, theme colors, media sizes, shipping, whatsapp, categories, mp status).",
+      "description": "Live storefront visual configuration (texts, theme colors, media sizes, shipping, whatsapp, categories, mp status, workshop membership settings).",
       "type": "object",
       "properties": {
         "brandName": {
@@ -420,6 +452,39 @@
           "type": "string",
           "maxLength": 60
         },
+        "enabledPaymentMethods": {
+          "type": "object",
+          "description": "Boolean flags controlling whether mercadopago, card, transfer, and cod are active at checkout."
+        },
+        "bankTransferAlias": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "bankTransferCbu": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "bankTransferHolder": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "workshopMembershipEnabled": {
+          "type": "boolean"
+        },
+        "workshopMembershipTitle": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "workshopMembershipDescription": {
+          "type": "string",
+          "maxLength": 400
+        },
+        "workshopMembershipPrice": {
+          "type": "number"
+        },
+        "workshopMembershipDays": {
+          "type": "integer"
+        },
         "updatedBy": {
           "type": "string",
           "minLength": 1,
@@ -475,6 +540,365 @@
         }
       },
       "required": ["sellerId", "nickname", "expiresAt", "sealedToken", "updatedBy", "updatedAt"]
+    },
+    "Workshop": {
+      "title": "Workshop",
+      "description": "Public metadata for paid sewing workshop / training video shown in Comunidad (contains no unlisted video link).",
+      "type": "object",
+      "properties": {
+        "title": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 120
+        },
+        "subtitle": {
+          "type": "string",
+          "maxLength": 220
+        },
+        "description": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 1500
+        },
+        "level": {
+          "type": "string",
+          "enum": ["Inicial", "Intermedio", "Avanzado"]
+        },
+        "durationLabel": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "materialsNote": {
+          "type": "string",
+          "maxLength": 400
+        },
+        "thumbnailUrl": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 350000
+        },
+        "price": {
+          "type": "number"
+        },
+        "includedInMembership": {
+          "type": "boolean"
+        },
+        "active": {
+          "type": "boolean"
+        },
+        "displayOrder": {
+          "type": "integer"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "title",
+        "subtitle",
+        "description",
+        "level",
+        "durationLabel",
+        "materialsNote",
+        "thumbnailUrl",
+        "price",
+        "includedInMembership",
+        "active",
+        "displayOrder",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "WorkshopSecret": {
+      "title": "WorkshopSecret",
+      "description": "Private unlisted YouTube video URL/ID isolated to admins and paid/enrolled students.",
+      "type": "object",
+      "properties": {
+        "workshopId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "youtubeVideoId": {
+          "type": "string",
+          "minLength": 6,
+          "maxLength": 24,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "youtubeUrl": {
+          "type": "string",
+          "minLength": 6,
+          "maxLength": 300
+        },
+        "updatedBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["workshopId", "youtubeVideoId", "youtubeUrl", "updatedBy", "updatedAt"]
+    },
+    "WorkshopOrder": {
+      "title": "WorkshopOrder",
+      "description": "Purchase order for a single workshop video or full workshop membership.",
+      "type": "object",
+      "properties": {
+        "orderNumber": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 24,
+          "pattern": "^CAP-[0-9A-Z]+$"
+        },
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "customerName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 100
+        },
+        "customerEmail": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 150
+        },
+        "kind": {
+          "type": "string",
+          "enum": ["single", "membership"]
+        },
+        "workshopId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "workshopTitle": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 120
+        },
+        "amount": {
+          "type": "number"
+        },
+        "paymentMethod": {
+          "type": "string",
+          "enum": ["mercadopago", "transfer"]
+        },
+        "paymentStatus": {
+          "type": "string",
+          "enum": ["pending", "paid", "refunded"]
+        },
+        "paymentReference": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 64
+        },
+        "transferReceiptUrl": {
+          "type": "string",
+          "maxLength": 350000
+        },
+        "mpPaymentId": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "mpReceiptUrl": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "mpPaymentMethodType": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "refundId": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "refundStatus": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "refundedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["pendiente", "habilitado", "cancelado"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "orderNumber",
+        "userId",
+        "customerName",
+        "customerEmail",
+        "kind",
+        "workshopId",
+        "workshopTitle",
+        "amount",
+        "paymentMethod",
+        "paymentStatus",
+        "paymentReference",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "WorkshopEnrollment": {
+      "title": "WorkshopEnrollment",
+      "description": "Individual workshop unlock record keyed by {uid}__{workshopId}.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "userEmail": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 150
+        },
+        "userName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "workshopId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "workshopTitle": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 120
+        },
+        "workshopOrderId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "source": {
+          "type": "string",
+          "enum": ["mercadopago", "transfer", "admin"]
+        },
+        "mpPaymentId": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "status": {
+          "type": "string",
+          "enum": ["active", "revoked"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "userId",
+        "userEmail",
+        "userName",
+        "workshopId",
+        "workshopTitle",
+        "workshopOrderId",
+        "source",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "WorkshopMembership": {
+      "title": "WorkshopMembership",
+      "description": "Active community workshop membership keyed by {userId}.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "userEmail": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 150
+        },
+        "userName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "workshopOrderId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "source": {
+          "type": "string",
+          "enum": ["mercadopago", "transfer", "admin"]
+        },
+        "mpPaymentId": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "status": {
+          "type": "string",
+          "enum": ["active", "revoked"]
+        },
+        "durationDays": {
+          "type": "integer"
+        },
+        "expiresAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "userId",
+        "userEmail",
+        "userName",
+        "workshopOrderId",
+        "source",
+        "status",
+        "durationDays",
+        "expiresAt",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -482,7 +906,7 @@
       "schema": {
         "$ref": "#/entities/Product"
       },
-      "description": "Publicly readable catalog of handmade products; admin-managed except customer stock decrements on purchase."
+      "description": "Publicly readable catalog of handmade products; admin-managed except customer stock decrements/restoration."
     },
     "/orders/{orderId}": {
       "schema": {
@@ -512,13 +936,43 @@
       "schema": {
         "$ref": "#/entities/SiteConfig"
       },
-      "description": "Publicly readable site theme, texts, media sizes, shipping fees, WhatsApp contact, and categories; writable only by admins and superadmins."
+      "description": "Publicly readable site theme, texts, media sizes, shipping fees, WhatsApp contact, payment methods, workshop membership config, and categories; writable only by admins and superadmins."
     },
     "/integrations/{integrationId}": {
       "schema": {
         "$ref": "#/entities/IntegrationConfig"
       },
       "description": "AES-256-GCM sealed Mercado Pago OAuth seller tokens; admin-managed and readable by verified users via backend checkout."
+    },
+    "/workshops/{workshopId}": {
+      "schema": {
+        "$ref": "#/entities/Workshop"
+      },
+      "description": "Publicly readable workshop training catalog displayed in Comunidad (no unlisted YouTube links)."
+    },
+    "/workshop_secrets/{workshopId}": {
+      "schema": {
+        "$ref": "#/entities/WorkshopSecret"
+      },
+      "description": "Unlisted YouTube video URLs/IDs protected for admins and authorized paying students."
+    },
+    "/workshop_orders/{orderId}": {
+      "schema": {
+        "$ref": "#/entities/WorkshopOrder"
+      },
+      "description": "Orders for individual workshops or community memberships, readable only by owner or admins."
+    },
+    "/workshop_enrollments/{enrollmentId}": {
+      "schema": {
+        "$ref": "#/entities/WorkshopEnrollment"
+      },
+      "description": "Paid single-workshop access records keyed by {uid}__{workshopId}."
+    },
+    "/workshop_memberships/{memberId}": {
+      "schema": {
+        "$ref": "#/entities/WorkshopMembership"
+      },
+      "description": "Paid community workshop membership records keyed by {uid}."
     }
   }
 }

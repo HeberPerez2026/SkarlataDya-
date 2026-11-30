@@ -204,6 +204,147 @@ async function requireAuth(
   }
 }
 
+async function isUserAdminInFirestore(
+  authHeader: string,
+  user: VerifiedFirebaseUser
+): Promise<boolean> {
+  if (user.email === BOOTSTRAPPED_SUPERADMIN_EMAIL) {
+    return true;
+  }
+  const token = authHeader.slice(7).trim();
+  const fsUrl = `https://firestore.googleapis.com/v1/projects/${firebaseConfig.projectId}/databases/${firebaseConfig.firestoreDatabaseId}/documents/admins/${encodeURIComponent(user.uid)}`;
+  const fsResp = await fetch(fsUrl, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  if (!fsResp.ok) {
+    return false;
+  }
+  const fsDoc = (await fsResp.json()) as {
+    fields?: { active?: { booleanValue?: boolean } };
+  };
+  return fsDoc.fields?.active?.booleanValue === true;
+}
+
+interface FirestoreOrderSnapshot {
+  id: string;
+  userId: string;
+  orderNumber: string;
+  status: string;
+  paymentMethod: string;
+  paymentStatus: string;
+  paymentReference: string;
+  mpPaymentId: string;
+  total: number;
+}
+
+async function fetchAuthorizedOrderFromFirestore(
+  authHeader: string,
+  user: VerifiedFirebaseUser,
+  orderId: string,
+  orderCollection: 'orders' | 'workshop_orders' = 'orders'
+): Promise<{
+  order: FirestoreOrderSnapshot | null;
+  isAdmin: boolean;
+  forbidden: boolean;
+}> {
+  const safeCollection =
+    orderCollection === 'workshop_orders' ? 'workshop_orders' : 'orders';
+  const isAdmin = await isUserAdminInFirestore(authHeader, user);
+  const token = authHeader.slice(7).trim();
+  const fsUrl = `https://firestore.googleapis.com/v1/projects/${firebaseConfig.projectId}/databases/${firebaseConfig.firestoreDatabaseId}/documents/${safeCollection}/${encodeURIComponent(orderId)}`;
+  const fsResp = await fetch(fsUrl, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  if (fsResp.status === 403) {
+    return { order: null, isAdmin, forbidden: true };
+  }
+  if (!fsResp.ok) {
+    return { order: null, isAdmin, forbidden: false };
+  }
+  const fsDoc = (await fsResp.json()) as {
+    fields?: Record<
+      string,
+      {
+        stringValue?: string;
+        integerValue?: string;
+        doubleValue?: number;
+      }
+    >;
+  };
+  const f = fsDoc.fields || {};
+  const ownerId = f.userId?.stringValue || '';
+  if (!isAdmin && ownerId !== user.uid) {
+    return { order: null, isAdmin, forbidden: true };
+  }
+  const rawTotal =
+    typeof f.total?.doubleValue === 'number'
+      ? f.total.doubleValue
+      : typeof f.amount?.doubleValue === 'number'
+        ? f.amount.doubleValue
+        : Number(f.total?.integerValue || f.amount?.integerValue || 0);
+
+  return {
+    order: {
+      id: orderId,
+      userId: ownerId,
+      orderNumber: f.orderNumber?.stringValue || '',
+      status: f.status?.stringValue || '',
+      paymentMethod: f.paymentMethod?.stringValue || '',
+      paymentStatus: f.paymentStatus?.stringValue || '',
+      paymentReference: f.paymentReference?.stringValue || '',
+      mpPaymentId: f.mpPaymentId?.stringValue || '',
+      total: rawTotal,
+    },
+    isAdmin,
+    forbidden: false,
+  };
+}
+
+interface FirestoreFieldValue {
+  stringValue?: string;
+  booleanValue?: boolean;
+  integerValue?: string;
+  doubleValue?: number;
+  timestampValue?: string;
+}
+
+async function fetchFirestoreDocument(
+  authHeader: string,
+  collectionName: string,
+  docId: string
+): Promise<Record<string, FirestoreFieldValue> | null> {
+  const token = authHeader.slice(7).trim();
+  const fsUrl = `https://firestore.googleapis.com/v1/projects/${firebaseConfig.projectId}/databases/${firebaseConfig.firestoreDatabaseId}/documents/${encodeURIComponent(collectionName)}/${encodeURIComponent(docId)}`;
+  const fsResp = await fetch(fsUrl, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  if (!fsResp.ok) return null;
+  const fsDoc = (await fsResp.json()) as {
+    fields?: Record<string, FirestoreFieldValue>;
+  };
+  return fsDoc.fields || null;
+}
+
+async function verifyMpPaymentStillApproved(
+  authHeader: string,
+  mpPaymentId: string
+): Promise<boolean> {
+  if (!/^\d{5,20}$/.test(mpPaymentId)) return false;
+  const seller = await resolveSellerConnection(authHeader);
+  if (!seller?.accessToken) return false;
+  try {
+    const payResp = await fetch(
+      `https://api.mercadopago.com/v1/payments/${mpPaymentId}`,
+      { headers: { Authorization: `Bearer ${seller.accessToken}` } }
+    );
+    if (!payResp.ok) return false;
+    const pay = (await payResp.json()) as MercadoPagoPaymentApiResponse;
+    return pay.status === 'approved';
+  } catch {
+    return false;
+  }
+}
+
 async function requireAdmin(
   req: AuthedRequest,
   res: Response,
@@ -214,25 +355,9 @@ async function requireAdmin(
     const user = await verifyFirebaseBearerToken(authHeader);
     req.firebaseUser = user;
 
-    if (user.email === BOOTSTRAPPED_SUPERADMIN_EMAIL) {
-      next();
-      return;
-    }
-
-    const token = authHeader!.slice(7).trim();
-    const fsUrl = `https://firestore.googleapis.com/v1/projects/${firebaseConfig.projectId}/databases/${firebaseConfig.firestoreDatabaseId}/documents/admins/${encodeURIComponent(user.uid)}`;
-    const fsResp = await fetch(fsUrl, {
-      headers: { Authorization: `Bearer ${token}` },
-    });
-    if (!fsResp.ok) {
+    const ok = await isUserAdminInFirestore(authHeader!, user);
+    if (!ok) {
       res.status(403).json({ error: 'Se requiere rol de administrador activo' });
-      return;
-    }
-    const fsDoc = (await fsResp.json()) as {
-      fields?: { active?: { booleanValue?: boolean } };
-    };
-    if (fsDoc.fields?.active?.booleanValue !== true) {
-      res.status(403).json({ error: 'Cuenta administradora pausada' });
       return;
     }
 
@@ -262,11 +387,71 @@ interface SignedOAuthState {
   nonce: string;
 }
 
+interface VerifiedMpPaymentInfo {
+  approved: boolean;
+  status: string;
+  statusDetail: string;
+  paymentId: string;
+  receiptUrl: string;
+  paymentMethodType: string;
+  last4: string;
+  transactionAmount: number;
+  dateApproved: string;
+}
+
+interface MercadoPagoPaymentApiResponse {
+  id: number;
+  status: string;
+  status_detail?: string;
+  external_reference?: string;
+  payment_method_id?: string;
+  payment_type_id?: string;
+  transaction_amount?: number;
+  date_approved?: string;
+  date_created?: string;
+  card?: {
+    last_four_digits?: string;
+  };
+  payer?: {
+    email?: string;
+  };
+  transaction_details?: {
+    external_resource_url?: string;
+  };
+  refunds?: {
+    id?: number | string;
+    status?: string;
+    amount?: number;
+    date_created?: string;
+  }[];
+}
+
+function mapMpPaymentToResult(
+  pay: MercadoPagoPaymentApiResponse
+): VerifiedMpPaymentInfo {
+  const methodLabel = [pay.payment_method_id, pay.payment_type_id]
+    .filter(Boolean)
+    .join(' · ')
+    .slice(0, 60);
+  const rawReceipt = pay.transaction_details?.external_resource_url || '';
+  const safeReceipt = rawReceipt.startsWith('https://')
+    ? rawReceipt.slice(0, 500)
+    : '';
+  return {
+    approved: pay.status === 'approved',
+    status: pay.status,
+    statusDetail: pay.status_detail || '',
+    paymentId: String(pay.id),
+    receiptUrl: safeReceipt,
+    paymentMethodType: methodLabel,
+    last4: pay.card?.last_four_digits || '',
+    transactionAmount: Number(pay.transaction_amount) || 0,
+    dateApproved: pay.date_approved || pay.date_created || '',
+  };
+}
+
 let memorySeller: MercadoPagoSellerConnection | null = null;
-const verifiedPaymentsByOrderId = new Map<
-  string,
-  { approved: boolean; status: string; statusDetail: string; paymentId: string }
->();
+const verifiedPaymentsByOrderId = new Map<string, VerifiedMpPaymentInfo>();
 
 function getMpCredentials(): { clientId: string; clientSecret: string } | null {
   const clientId = (process.env.MERCADOPAGO_CLIENT_ID || '').trim();
@@ -912,19 +1097,9 @@ export function createMpRouter(): Router {
             { headers: { Authorization: `Bearer ${seller.accessToken}` } }
           );
           if (payResp.ok) {
-            const pay = (await payResp.json()) as {
-              id: number;
-              status: string;
-              status_detail?: string;
-              external_reference?: string;
-            };
+            const pay = (await payResp.json()) as MercadoPagoPaymentApiResponse;
             if (pay.external_reference === orderId) {
-              const result = {
-                approved: pay.status === 'approved',
-                status: pay.status,
-                statusDetail: pay.status_detail || '',
-                paymentId: String(pay.id),
-              };
+              const result = mapMpPaymentToResult(pay);
               verifiedPaymentsByOrderId.set(orderId, result);
               res.json(result);
               return;
@@ -945,16 +1120,17 @@ export function createMpRouter(): Router {
             status: 'pending',
             statusDetail: '',
             paymentId: '',
+            receiptUrl: '',
+            paymentMethodType: '',
+            last4: '',
+            transactionAmount: 0,
+            dateApproved: '',
           });
           return;
         }
 
         const searchData = (await searchResp.json()) as {
-          results?: {
-            id: number;
-            status: string;
-            status_detail?: string;
-          }[];
+          results?: MercadoPagoPaymentApiResponse[];
         };
 
         const latest = searchData.results?.[0];
@@ -964,22 +1140,324 @@ export function createMpRouter(): Router {
             status: 'pending',
             statusDetail: '',
             paymentId: '',
+            receiptUrl: '',
+            paymentMethodType: '',
+            last4: '',
+            transactionAmount: 0,
+            dateApproved: '',
           });
           return;
         }
 
-        const result = {
-          approved: latest.status === 'approved',
-          status: latest.status,
-          statusDetail: latest.status_detail || '',
-          paymentId: String(latest.id),
-        };
+        const result = mapMpPaymentToResult(latest);
         verifiedPaymentsByOrderId.set(orderId, result);
         res.json(result);
       } catch {
         res
           .status(502)
           .json({ error: 'Error consultando estado en Mercado Pago' });
+      }
+    }
+  );
+
+  // Authenticated Order Owner or Admin: Inspect Linked Mercado Pago Payment Receipt Details
+  router.get(
+    '/api/mercadopago/payment-details',
+    requireAuth,
+    async (req: AuthedRequest, res: Response) => {
+      const orderId =
+        typeof req.query.orderId === 'string' ? req.query.orderId.trim() : '';
+      const queryPaymentId =
+        typeof req.query.paymentId === 'string'
+          ? req.query.paymentId.trim()
+          : '';
+      const orderCollection =
+        req.query.collection === 'workshop_orders'
+          ? 'workshop_orders'
+          : 'orders';
+
+      if (!orderId) {
+        res.status(400).json({ error: 'orderId requerido' });
+        return;
+      }
+
+      const authHeader = req.headers.authorization!;
+      const access = await fetchAuthorizedOrderFromFirestore(
+        authHeader,
+        req.firebaseUser!,
+        orderId,
+        orderCollection
+      );
+      if (access.forbidden) {
+        res.status(403).json({ error: 'No tenés permiso para ver este comprobante' });
+        return;
+      }
+      if (!access.order) {
+        res.status(404).json({ error: 'Pedido no encontrado' });
+        return;
+      }
+
+      const seller = await resolveSellerConnection(authHeader);
+      if (!seller?.accessToken) {
+        res.status(409).json({ error: 'Mercado Pago no está conectado en el servidor' });
+        return;
+      }
+
+      const candidateFromRef = access.order.paymentReference.replace(/^MP-/, '').trim();
+      const rawPaymentId =
+        queryPaymentId && /^\d+$/.test(queryPaymentId)
+          ? queryPaymentId
+          : access.order.mpPaymentId && /^\d+$/.test(access.order.mpPaymentId)
+            ? access.order.mpPaymentId
+            : /^\d+$/.test(candidateFromRef)
+              ? candidateFromRef
+              : '';
+
+      try {
+        let payment: MercadoPagoPaymentApiResponse | null = null;
+        if (rawPaymentId) {
+          const payResp = await fetch(
+            `https://api.mercadopago.com/v1/payments/${rawPaymentId}`,
+            { headers: { Authorization: `Bearer ${seller.accessToken}` } }
+          );
+          if (payResp.ok) {
+            const candidate = (await payResp.json()) as MercadoPagoPaymentApiResponse;
+            if (!candidate.external_reference || candidate.external_reference === orderId) {
+              payment = candidate;
+            }
+          }
+        }
+
+        if (!payment) {
+          const searchResp = await fetch(
+            `https://api.mercadopago.com/v1/payments/search?external_reference=${encodeURIComponent(
+              orderId
+            )}&sort=date_created&criteria=desc`,
+            { headers: { Authorization: `Bearer ${seller.accessToken}` } }
+          );
+          if (searchResp.ok) {
+            const searchData = (await searchResp.json()) as {
+              results?: MercadoPagoPaymentApiResponse[];
+            };
+            payment = searchData.results?.[0] || null;
+          }
+        }
+
+        if (!payment) {
+          res.json({ found: false });
+          return;
+        }
+
+        const mapped = mapMpPaymentToResult(payment);
+        res.json({
+          found: true,
+          ...mapped,
+          payerEmail: payment.payer?.email || '',
+          refunds: Array.isArray(payment.refunds) ? payment.refunds : [],
+        });
+      } catch {
+        res.status(502).json({
+          error: 'No pudimos obtener el comprobante desde Mercado Pago',
+        });
+      }
+    }
+  );
+
+  // Authenticated Order Owner (pending order) or Admin: Issue Automatic Mercado Pago Refund
+  router.post(
+    '/api/mercadopago/refund',
+    requireAuth,
+    async (req: AuthedRequest, res: Response) => {
+      const body = (req.body || {}) as {
+        orderId?: string;
+        mpPaymentId?: string;
+        orderCollection?: 'orders' | 'workshop_orders';
+      };
+      const orderId =
+        typeof body.orderId === 'string' ? body.orderId.trim() : '';
+      const orderCollection =
+        body.orderCollection === 'workshop_orders'
+          ? 'workshop_orders'
+          : 'orders';
+
+      if (!orderId) {
+        res.status(400).json({ error: 'orderId requerido para reembolso' });
+        return;
+      }
+
+      const authHeader = req.headers.authorization!;
+      const access = await fetchAuthorizedOrderFromFirestore(
+        authHeader,
+        req.firebaseUser!,
+        orderId,
+        orderCollection
+      );
+
+      if (access.forbidden) {
+        res.status(403).json({
+          error: 'No tenés permiso para cancelar ni reembolsar este pedido.',
+        });
+        return;
+      }
+      if (!access.order) {
+        res.status(404).json({ error: 'Pedido no encontrado.' });
+        return;
+      }
+
+      const { order, isAdmin } = access;
+      if (!isAdmin && order.status !== 'pendiente') {
+        res.status(403).json({
+          error:
+            'Solo podés cancelar automáticamente pedidos que aún están pendientes.',
+        });
+        return;
+      }
+      if (order.paymentMethod !== 'mercadopago') {
+        res.status(400).json({
+          error: 'Este pedido no fue abonado con Mercado Pago.',
+        });
+        return;
+      }
+      if (order.paymentStatus === 'refunded') {
+        res.json({
+          refunded: true,
+          alreadyRefunded: true,
+          refundId: '',
+          refundStatus: 'approved',
+          mpPaymentId: order.mpPaymentId || '',
+        });
+        return;
+      }
+      if (order.paymentStatus !== 'paid') {
+        res.status(409).json({
+          error:
+            'El pago en Mercado Pago no figuraba acreditado, por lo que no corresponde devolución.',
+        });
+        return;
+      }
+
+      const seller = await resolveSellerConnection(authHeader);
+      if (!seller?.accessToken) {
+        res.status(409).json({
+          error:
+            'La cuenta de Mercado Pago de la tienda no está conectada para procesar la devolución.',
+        });
+        return;
+      }
+
+      const bodyPaymentId =
+        typeof body.mpPaymentId === 'string' ? body.mpPaymentId.trim() : '';
+      const refDigits = order.paymentReference.replace(/^MP-/, '').trim();
+      let numericPaymentId =
+        bodyPaymentId && /^\d+$/.test(bodyPaymentId)
+          ? bodyPaymentId
+          : order.mpPaymentId && /^\d+$/.test(order.mpPaymentId)
+            ? order.mpPaymentId
+            : /^\d+$/.test(refDigits)
+              ? refDigits
+              : '';
+
+      if (!numericPaymentId) {
+        try {
+          const searchResp = await fetch(
+            `https://api.mercadopago.com/v1/payments/search?external_reference=${encodeURIComponent(
+              orderId
+            )}&sort=date_created&criteria=desc`,
+            { headers: { Authorization: `Bearer ${seller.accessToken}` } }
+          );
+          if (searchResp.ok) {
+            const searchData = (await searchResp.json()) as {
+              results?: MercadoPagoPaymentApiResponse[];
+            };
+            const approvedPay =
+              searchData.results?.find((p) => p.status === 'approved') ||
+              searchData.results?.[0];
+            if (approvedPay?.id) {
+              numericPaymentId = String(approvedPay.id);
+            }
+          }
+        } catch {
+          // Will be handled below if still missing
+        }
+      }
+
+      if (!numericPaymentId) {
+        res.status(404).json({
+          error:
+            'No encontramos el ID numérico del pago en Mercado Pago para realizar la devolución automática.',
+        });
+        return;
+      }
+
+      try {
+        const refundResp = await fetch(
+          `https://api.mercadopago.com/v1/payments/${numericPaymentId}/refunds`,
+          {
+            method: 'POST',
+            headers: {
+              Authorization: `Bearer ${seller.accessToken}`,
+              'Content-Type': 'application/json',
+              'X-Idempotency-Key': `refund-${orderId}-${numericPaymentId}`,
+            },
+            body: JSON.stringify({}),
+          }
+        );
+
+        const refundText = await refundResp.text();
+        let refundJson: {
+          id?: number | string;
+          status?: string;
+          message?: string;
+          cause?: { code?: string; description?: string }[];
+        } = {};
+        try {
+          refundJson = JSON.parse(refundText) as typeof refundJson;
+        } catch {
+          // Non-JSON response
+        }
+
+        if (refundResp.ok) {
+          res.json({
+            refunded: true,
+            refundId: String(refundJson.id || ''),
+            refundStatus: String(refundJson.status || 'approved'),
+            mpPaymentId: numericPaymentId,
+          });
+          return;
+        }
+
+        // Check if already refunded on Mercado Pago side
+        const checkResp = await fetch(
+          `https://api.mercadopago.com/v1/payments/${numericPaymentId}`,
+          { headers: { Authorization: `Bearer ${seller.accessToken}` } }
+        );
+        if (checkResp.ok) {
+          const payData = (await checkResp.json()) as MercadoPagoPaymentApiResponse;
+          if (payData.status === 'refunded') {
+            const firstRefund = payData.refunds?.[0];
+            res.json({
+              refunded: true,
+              alreadyRefunded: true,
+              refundId: firstRefund?.id ? String(firstRefund.id) : '',
+              refundStatus: firstRefund?.status || 'approved',
+              mpPaymentId: numericPaymentId,
+            });
+            return;
+          }
+        }
+
+        const causeMsg =
+          refundJson.cause?.[0]?.description || refundJson.message || '';
+        res.status(502).json({
+          error: causeMsg
+            ? `Mercado Pago rechazó la devolución: ${causeMsg}`
+            : 'Mercado Pago no pudo procesar el reembolso automático en este momento.',
+        });
+      } catch {
+        res.status(502).json({
+          error:
+            'Error de conexión con Mercado Pago al intentar devolver el dinero.',
+        });
       }
     }
   );
@@ -1002,19 +1480,12 @@ export function createMpRouter(): Router {
           { headers: { Authorization: `Bearer ${seller.accessToken}` } }
         );
         if (payResp.ok) {
-          const pay = (await payResp.json()) as {
-            id: number;
-            status: string;
-            status_detail?: string;
-            external_reference?: string;
-          };
+          const pay = (await payResp.json()) as MercadoPagoPaymentApiResponse;
           if (pay.external_reference) {
-            verifiedPaymentsByOrderId.set(pay.external_reference, {
-              approved: pay.status === 'approved',
-              status: pay.status,
-              statusDetail: pay.status_detail || '',
-              paymentId: String(pay.id),
-            });
+            verifiedPaymentsByOrderId.set(
+              pay.external_reference,
+              mapMpPaymentToResult(pay)
+            );
           }
         }
       } catch {
@@ -1024,6 +1495,106 @@ export function createMpRouter(): Router {
 
     res.status(200).json({ received: true });
   });
+
+  // Authenticated & Paid-Verified Student or Admin: Retrieve Unlisted YouTube Video ID for Playback
+  router.get(
+    '/api/workshops/:workshopId/watch',
+    requireAuth,
+    async (req: AuthedRequest, res: Response) => {
+      const workshopId =
+        typeof req.params.workshopId === 'string'
+          ? req.params.workshopId.trim()
+          : '';
+      if (!workshopId || !/^[a-zA-Z0-9_\-]{1,128}$/.test(workshopId)) {
+        res.status(400).json({ error: 'Capacitación inválida' });
+        return;
+      }
+
+      const authHeader = req.headers.authorization!;
+      const user = req.firebaseUser!;
+
+      try {
+        const isAdmin = await isUserAdminInFirestore(authHeader, user);
+        let authorized = isAdmin;
+
+        if (!authorized) {
+          // 1. Check single-workshop enrollment
+          const enrollmentDoc = await fetchFirestoreDocument(
+            authHeader,
+            'workshop_enrollments',
+            `${user.uid}__${workshopId}`
+          );
+          if (enrollmentDoc?.status?.stringValue === 'active') {
+            const source = enrollmentDoc.source?.stringValue || '';
+            if (source === 'mercadopago') {
+              const mpId = enrollmentDoc.mpPaymentId?.stringValue || '';
+              authorized = await verifyMpPaymentStillApproved(authHeader, mpId);
+            } else {
+              authorized = source === 'transfer' || source === 'admin';
+            }
+          }
+        }
+
+        if (!authorized) {
+          // 2. Check active community membership + includedInMembership flag
+          const [membershipDoc, workshopDoc] = await Promise.all([
+            fetchFirestoreDocument(authHeader, 'workshop_memberships', user.uid),
+            fetchFirestoreDocument(authHeader, 'workshops', workshopId),
+          ]);
+          const expiresRaw = membershipDoc?.expiresAt?.timestampValue || '';
+          const expiresMs = expiresRaw ? Date.parse(expiresRaw) : 0;
+          const isIncluded =
+            workshopDoc?.includedInMembership?.booleanValue === true;
+
+          if (
+            membershipDoc?.status?.stringValue === 'active' &&
+            expiresMs > Date.now() &&
+            isIncluded
+          ) {
+            const source = membershipDoc.source?.stringValue || '';
+            if (source === 'mercadopago') {
+              const mpId = membershipDoc.mpPaymentId?.stringValue || '';
+              authorized = await verifyMpPaymentStillApproved(authHeader, mpId);
+            } else {
+              authorized = source === 'transfer' || source === 'admin';
+            }
+          }
+        }
+
+        if (!authorized) {
+          res.status(403).json({
+            error:
+              'Necesitás comprar esta capacitación o tener una membresía activa para ver el video.',
+          });
+          return;
+        }
+
+        const secretDoc = await fetchFirestoreDocument(
+          authHeader,
+          'workshop_secrets',
+          workshopId
+        );
+        const youtubeVideoId = secretDoc?.youtubeVideoId?.stringValue || '';
+        if (!youtubeVideoId) {
+          res.status(404).json({
+            error:
+              'Todavía no se cargó el enlace del video oculto para esta capacitación.',
+          });
+          return;
+        }
+
+        res.json({
+          watchAccess: true,
+          workshopId,
+          youtubeVideoId,
+        });
+      } catch {
+        res.status(502).json({
+          error: 'No pudimos verificar el acceso al video de capacitación.',
+        });
+      }
+    }
+  );
 
   return router;
 }

@@ -96,14 +96,27 @@ export const SOCIAL_LINKS = {
   whatsappBaseUrl: 'https://wa.me/',
 };
 
+export function extractLocalWhatsAppDigits(
+  whatsappNumber: string | undefined
+): string {
+  let digits = (whatsappNumber || '').replace(/\D/g, '');
+  if (digits.startsWith('549') && digits.length >= 9) {
+    digits = digits.slice(3);
+  } else if (digits.startsWith('54') && digits.length >= 11) {
+    digits = digits.slice(2);
+  }
+  digits = digits.replace(/^0+/, '');
+  return digits.slice(0, 15);
+}
+
 export function buildWhatsAppUrl(
   whatsappNumber: string | undefined,
   message: string
 ): string {
-  const digits = (whatsappNumber || '').replace(/\D/g, '');
+  const localDigits = extractLocalWhatsAppDigits(whatsappNumber);
   const encodedMsg = encodeURIComponent(message);
-  if (digits.length >= 6) {
-    return `https://wa.me/${digits}?text=${encodedMsg}`;
+  if (localDigits.length >= 6) {
+    return `https://wa.me/549${localDigits}?text=${encodedMsg}`;
   }
   return `https://wa.me/?text=${encodedMsg}`;
 }

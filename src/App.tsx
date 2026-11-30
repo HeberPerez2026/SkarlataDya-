@@ -34,6 +34,7 @@ import {
   mergeWithDefaultSiteConfig,
 } from './data/defaultSiteConfig';
 import {
+  AdminTab,
   AppView,
   CartItem,
   Product,
@@ -76,6 +77,10 @@ function StorefrontApp() {
   const [editMode, setEditMode] = useState(false);
   const [isEditorDrawerOpen, setIsEditorDrawerOpen] = useState(true);
   const [editorTab, setEditorTab] = useState<EditorSectionTab>('texts');
+  const [requestedAdminTab, setRequestedAdminTab] = useState<{
+    tab: AdminTab;
+    nonce: number;
+  } | null>(null);
   const [savingConfig, setSavingConfig] = useState(false);
   const [saveFeedback, setSaveFeedback] = useState('');
 
@@ -181,6 +186,15 @@ function StorefrontApp() {
         categories: cfg.categories,
         shippingCost: cfg.shippingCost,
         freeShippingThreshold: cfg.freeShippingThreshold,
+        enabledPaymentMethods: cfg.enabledPaymentMethods,
+        bankTransferAlias: cfg.bankTransferAlias,
+        bankTransferCbu: cfg.bankTransferCbu,
+        bankTransferHolder: cfg.bankTransferHolder,
+        workshopMembershipEnabled: cfg.workshopMembershipEnabled,
+        workshopMembershipTitle: cfg.workshopMembershipTitle,
+        workshopMembershipDescription: cfg.workshopMembershipDescription,
+        workshopMembershipPrice: cfg.workshopMembershipPrice,
+        workshopMembershipDays: cfg.workshopMembershipDays,
       });
     return clean(draftConfig) !== clean(publishedConfig);
   }, [draftConfig, publishedConfig]);
@@ -246,6 +260,32 @@ function StorefrontApp() {
         0,
         Number(draftConfig.freeShippingThreshold) || 0
       ),
+      enabledPaymentMethods: {
+        mercadopago: Boolean(draftConfig.enabledPaymentMethods?.mercadopago),
+        card: Boolean(draftConfig.enabledPaymentMethods?.card),
+        transfer: Boolean(draftConfig.enabledPaymentMethods?.transfer),
+        cod: Boolean(draftConfig.enabledPaymentMethods?.cod),
+      },
+      bankTransferAlias:
+        draftConfig.bankTransferAlias.trim().slice(0, 80) ||
+        'SKARLATA.DYA.COSTURA',
+      bankTransferCbu: draftConfig.bankTransferCbu.trim().slice(0, 40),
+      bankTransferHolder: draftConfig.bankTransferHolder.trim().slice(0, 100),
+      workshopMembershipEnabled: Boolean(draftConfig.workshopMembershipEnabled),
+      workshopMembershipTitle:
+        draftConfig.workshopMembershipTitle.trim().slice(0, 100) ||
+        DEFAULT_SITE_CONFIG.workshopMembershipTitle,
+      workshopMembershipDescription:
+        draftConfig.workshopMembershipDescription.trim().slice(0, 400) ||
+        DEFAULT_SITE_CONFIG.workshopMembershipDescription,
+      workshopMembershipPrice: Math.max(
+        0,
+        Number(draftConfig.workshopMembershipPrice) || 0
+      ),
+      workshopMembershipDays: Math.max(
+        1,
+        Math.min(3650, Math.round(Number(draftConfig.workshopMembershipDays) || 30))
+      ),
       mpConnected: Boolean(publishedConfig.mpConnected),
       mpNickname: publishedConfig.mpNickname || '',
       mpSellerId: publishedConfig.mpSellerId || '',
@@ -261,6 +301,15 @@ function StorefrontApp() {
         categories: safeCategories,
         shippingCost: payload.shippingCost,
         freeShippingThreshold: payload.freeShippingThreshold,
+        enabledPaymentMethods: payload.enabledPaymentMethods,
+        bankTransferAlias: payload.bankTransferAlias,
+        bankTransferCbu: payload.bankTransferCbu,
+        bankTransferHolder: payload.bankTransferHolder,
+        workshopMembershipEnabled: payload.workshopMembershipEnabled,
+        workshopMembershipTitle: payload.workshopMembershipTitle,
+        workshopMembershipDescription: payload.workshopMembershipDescription,
+        workshopMembershipPrice: payload.workshopMembershipPrice,
+        workshopMembershipDays: payload.workshopMembershipDays,
       });
       setSaveFeedback('Cambios publicados');
       window.setTimeout(() => setSaveFeedback(''), 2500);
@@ -534,8 +583,14 @@ function StorefrontApp() {
 
             <SocialCommunitySection
               siteConfig={activeSiteConfig}
+              user={user}
+              canEdit={canEdit}
               editMode={canEdit && editMode}
               onEditSection={handleEditSection}
+              onManageWorkshops={() => {
+                setRequestedAdminTab({ tab: 'workshops', nonce: Date.now() });
+                handleNavigate('admin');
+              }}
             />
           </>
         )}
@@ -572,6 +627,7 @@ function StorefrontApp() {
               setEditingProductModal({ open: true, product: prod })
             }
             onGoToStore={() => handleNavigate('store')}
+            requestedTab={requestedAdminTab}
           />
         )}
       </main>
@@ -686,6 +742,10 @@ function StorefrontApp() {
         user={user}
         shippingCost={activeSiteConfig.shippingCost}
         freeShippingThreshold={activeSiteConfig.freeShippingThreshold}
+        enabledPaymentMethods={activeSiteConfig.enabledPaymentMethods}
+        bankTransferAlias={activeSiteConfig.bankTransferAlias}
+        bankTransferCbu={activeSiteConfig.bankTransferCbu}
+        bankTransferHolder={activeSiteConfig.bankTransferHolder}
         whatsappNumber={activeSiteConfig.texts.whatsappNumber}
         brandName={activeSiteConfig.brandName}
         onOrderCompleted={() => setCart([])}

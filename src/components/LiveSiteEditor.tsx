@@ -25,6 +25,7 @@ import {
   DisplayFontOption,
   GridColumnsOption,
   HeroTitleSizeOption,
+  PaymentMethod,
   ProductAspectOption,
   SiteConfig,
   SiteTexts,
@@ -39,6 +40,7 @@ import {
 import {
   PRESET_BANNER_IMAGES,
   buildWhatsAppUrl,
+  extractLocalWhatsAppDigits,
   formatCurrency,
 } from '../data/starterCatalog';
 import { SafeImage } from './SafeImage';
@@ -243,7 +245,7 @@ export function SiteConfigEditorContent({
           className={tabBtnClass('shipping')}
         >
           <Truck className="w-3.5 h-3.5" />
-          <span>Envío y WhatsApp</span>
+          <span>Envíos, Pagos y WhatsApp</span>
         </button>
         <button
           type="button"
@@ -769,18 +771,35 @@ export function SiteConfigEditorContent({
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
                 <label className="block text-xs font-medium text-[var(--sk-text)] mb-1">
-                  Número de WhatsApp (con código de país)
+                  Número de WhatsApp (código de área + número)
                 </label>
-                <input
-                  type="tel"
-                  maxLength={30}
-                  value={draftConfig.texts.whatsappNumber}
-                  onChange={(e) => updateText('whatsappNumber', e.target.value)}
-                  placeholder="Ej: 5491155550192"
-                  className="w-full px-3.5 py-2.5 min-h-[42px] bg-[var(--sk-surface)] border border-[var(--sk-border)] rounded-xl text-sm font-mono text-[var(--sk-text)] focus:outline-none focus:border-[var(--sk-primary)]"
-                />
+                <div className="flex items-stretch rounded-xl border border-[var(--sk-border)] bg-[var(--sk-surface)] overflow-hidden focus-within:border-[var(--sk-primary)]">
+                  <span
+                    className="inline-flex items-center px-3 bg-[var(--sk-canvas)] border-r border-[var(--sk-border)] text-xs font-mono font-semibold text-[var(--sk-primary)] select-none shrink-0"
+                    title="Prefijo internacional fijo para Argentina WhatsApp"
+                  >
+                    +54 9
+                  </span>
+                  <input
+                    type="tel"
+                    inputMode="numeric"
+                    maxLength={15}
+                    value={extractLocalWhatsAppDigits(
+                      draftConfig.texts.whatsappNumber
+                    )}
+                    onChange={(e) => {
+                      const localOnly = e.target.value
+                        .replace(/\D/g, '')
+                        .replace(/^0+/, '')
+                        .slice(0, 15);
+                      updateText('whatsappNumber', localOnly);
+                    }}
+                    placeholder="1155550192 (sin 0 ni 15)"
+                    className="w-full px-3 py-2.5 min-h-[42px] bg-transparent text-sm font-mono text-[var(--sk-text)] focus:outline-none"
+                  />
+                </div>
                 <p className="text-[11px] text-[var(--sk-muted)] mt-1">
-                  Argentina: 54 + 9 + código de área + número sin 0 ni 15.
+                  El código de país <strong className="font-mono">549</strong> ya está fijo automáticamente. Escribí solo código de área + número (ej: <span className="font-mono">1155550192</span> o <span className="font-mono">3514123456</span>).
                 </p>
               </div>
 
@@ -808,6 +827,150 @@ export function SiteConfigEditorContent({
                   draftConfig.texts.whatsappGreeting
                 )}
               </span>
+            </div>
+          </div>
+
+          <div className="p-4 bg-[var(--sk-canvas)] border border-[var(--sk-border)] rounded-2xl space-y-4">
+            <div>
+              <p className="text-xs font-semibold uppercase tracking-wider text-[var(--sk-primary)]">
+                Control de métodos de pago en tienda
+              </p>
+              <p className="text-xs text-[var(--sk-muted)] mt-0.5">
+                Habilitá o bloqueá cada medio de pago disponible al finalizar la compra.
+              </p>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              {(
+                [
+                  {
+                    key: 'mercadopago',
+                    label: 'Mercado Pago (OAuth)',
+                    desc: 'Cobro automático y devoluciones en línea',
+                  },
+                  {
+                    key: 'transfer',
+                    label: 'Transferencia (CBU / Alias)',
+                    desc: 'Con envío de comprobante y confirmación admin',
+                  },
+                  {
+                    key: 'card',
+                    label: 'Tarjeta de débito / crédito',
+                    desc: 'Ingreso manual de tarjeta en checkout',
+                  },
+                  {
+                    key: 'cod',
+                    label: 'Pago contra entrega',
+                    desc: 'Efectivo o transferencia al recibir',
+                  },
+                ] as { key: PaymentMethod; label: string; desc: string }[]
+              ).map((pm) => {
+                const enabled = Boolean(
+                  draftConfig.enabledPaymentMethods?.[pm.key]
+                );
+                return (
+                  <div
+                    key={pm.key}
+                    className="flex items-center justify-between gap-3 p-3 bg-[var(--sk-surface)] border border-[var(--sk-border)] rounded-xl"
+                  >
+                    <div className="min-w-0">
+                      <p className="text-xs font-semibold text-[var(--sk-text)] truncate">
+                        {pm.label}
+                      </p>
+                      <p className="text-[11px] text-[var(--sk-muted)] truncate">
+                        {pm.desc}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onChangeDraft({
+                          ...draftConfig,
+                          enabledPaymentMethods: {
+                            ...draftConfig.enabledPaymentMethods,
+                            [pm.key]: !enabled,
+                          },
+                        })
+                      }
+                      className={`px-3 py-1.5 min-h-[34px] rounded-lg text-xs font-semibold border transition-colors shrink-0 cursor-pointer ${
+                        enabled
+                          ? 'bg-[#EBF7F0] border-[#C6E6D4] text-[#2E7D6B]'
+                          : 'bg-[#FDF1F4] border-[#EBC7D3] text-[#9E2A4D]'
+                      }`}
+                    >
+                      {enabled ? 'Habilitado' : 'Bloqueado'}
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+
+          <div className="p-4 bg-[var(--sk-canvas)] border border-[var(--sk-border)] rounded-2xl space-y-4">
+            <div>
+              <p className="text-xs font-semibold uppercase tracking-wider text-[var(--sk-primary)]">
+                Cuenta para Transferencia (CBU / Alias)
+              </p>
+              <p className="text-xs text-[var(--sk-muted)] mt-0.5">
+                Estos datos se muestran al cliente cuando elige pagar por transferencia bancaria.
+              </p>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div>
+                <label className="block text-xs font-medium text-[var(--sk-text)] mb-1">
+                  Alias bancario / Billetera
+                </label>
+                <input
+                  type="text"
+                  maxLength={80}
+                  value={draftConfig.bankTransferAlias}
+                  onChange={(e) =>
+                    onChangeDraft({
+                      ...draftConfig,
+                      bankTransferAlias: e.target.value,
+                    })
+                  }
+                  placeholder="SKARLATA.DYA.COSTURA"
+                  className="w-full px-3 py-2 min-h-[40px] bg-[var(--sk-surface)] border border-[var(--sk-border)] rounded-xl text-xs font-mono text-[var(--sk-text)] focus:outline-none focus:border-[var(--sk-primary)]"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-[var(--sk-text)] mb-1">
+                  CBU / CVU (22 dígitos)
+                </label>
+                <input
+                  type="text"
+                  maxLength={40}
+                  value={draftConfig.bankTransferCbu}
+                  onChange={(e) =>
+                    onChangeDraft({
+                      ...draftConfig,
+                      bankTransferCbu: e.target.value,
+                    })
+                  }
+                  placeholder="00000031000..."
+                  className="w-full px-3 py-2 min-h-[40px] bg-[var(--sk-surface)] border border-[var(--sk-border)] rounded-xl text-xs font-mono text-[var(--sk-text)] focus:outline-none focus:border-[var(--sk-primary)]"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-[var(--sk-text)] mb-1">
+                  Titular / Banco
+                </label>
+                <input
+                  type="text"
+                  maxLength={100}
+                  value={draftConfig.bankTransferHolder}
+                  onChange={(e) =>
+                    onChangeDraft({
+                      ...draftConfig,
+                      bankTransferHolder: e.target.value,
+                    })
+                  }
+                  placeholder="Skarlata DyA · Banco / MP"
+                  className="w-full px-3 py-2 min-h-[40px] bg-[var(--sk-surface)] border border-[var(--sk-border)] rounded-xl text-xs text-[var(--sk-text)] focus:outline-none focus:border-[var(--sk-primary)]"
+                />
+              </div>
             </div>
           </div>
         </div>

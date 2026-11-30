@@ -36,6 +36,13 @@ import {
   Link2Off,
   ExternalLink,
   Truck,
+  Receipt,
+  FileImage,
+  AlertTriangle,
+  RotateCcw,
+  CheckCircle2,
+  X,
+  PlayCircle,
 } from 'lucide-react';
 import {
   db,
@@ -50,6 +57,7 @@ import {
   AdminTab,
   AdminUserRecord,
   Customer,
+  MercadoPagoPaymentDetail,
   MercadoPagoStatus,
   Order,
   OrderStatus,
@@ -63,6 +71,11 @@ import {
   EditorSectionTab,
   SiteConfigEditorContent,
 } from './LiveSiteEditor';
+import {
+  cancelOrderWithRefundAndStockRestore,
+  fetchMercadoPagoPaymentDetails,
+} from '../utils/orderActions';
+import { AdminWorkshopsTab } from './AdminWorkshopsTab';
 
 interface AdminDashboardProps {
   user: User | null;
@@ -83,6 +96,7 @@ interface AdminDashboardProps {
   onOpenNewProduct: () => void;
   onOpenEditProduct: (product: Product) => void;
   onGoToStore: () => void;
+  requestedTab?: { tab: AdminTab; nonce: number } | null;
 }
 
 const ORDER_STATUS_OPTIONS: { value: OrderStatus; label: string }[] = [
@@ -111,12 +125,19 @@ export function AdminDashboard({
   onOpenNewProduct,
   onOpenEditProduct,
   onGoToStore,
+  requestedTab,
 }: AdminDashboardProps) {
   const isAdminAuthorized =
     userRole === 'admin' || userRole === 'superadmin';
   const isSuperAdmin = userRole === 'superadmin';
 
   const [activeTab, setActiveTab] = useState<AdminTab>('analytics');
+
+  useEffect(() => {
+    if (requestedTab?.tab) {
+      setActiveTab(requestedTab.tab);
+    }
+  }, [requestedTab]);
   const [siteEditorTab, setSiteEditorTab] = useState<EditorSectionTab>('texts');
   const [products, setProducts] = useState<Product[]>([]);
   const [orders, setOrders] = useState<Order[]>([]);
@@ -147,6 +168,38 @@ export function AdminDashboard({
   const [editingNoteUid, setEditingNoteUid] = useState<string | null>(null);
   const [noteDraft, setNoteDraft] = useState('');
   const [savingNote, setSavingNote] = useState(false);
+
+  // Order & Customer confirmation, refund, receipt & deletion states
+  const [orderActionFeedback, setOrderActionFeedback] = useState<{
+    type: 'success' | 'error';
+    message: string;
+  } | null>(null);
+  const [confirmCancelOrder, setConfirmCancelOrder] = useState<Order | null>(
+    null
+  );
+  const [processingOrderCancel, setProcessingOrderCancel] = useState(false);
+  const [confirmTransferOrder, setConfirmTransferOrder] =
+    useState<Order | null>(null);
+  const [confirmingTransfer, setConfirmingTransfer] = useState(false);
+  const [confirmDeleteOrder, setConfirmDeleteOrder] = useState<Order | null>(
+    null
+  );
+  const [confirmClearAllOrders, setConfirmClearAllOrders] = useState(false);
+  const [deletingOrders, setDeletingOrders] = useState(false);
+  const [confirmCustomerDelete, setConfirmCustomerDelete] = useState<{
+    customer: Customer;
+    mode: 'customer_and_orders' | 'orders_only';
+  } | null>(null);
+  const [deletingCustomer, setDeletingCustomer] = useState(false);
+  const [mpReceiptModal, setMpReceiptModal] = useState<{
+    order: Order;
+    loading: boolean;
+    detail: MercadoPagoPaymentDetail | null;
+    error: string;
+  } | null>(null);
+  const [transferPreviewUrl, setTransferPreviewUrl] = useState<string | null>(
+    null
+  );
 
   // Superadmin Invite Form state
   const [inviteEmail, setInviteEmail] = useState('');
@@ -550,16 +603,187 @@ export function AdminDashboard({
   };
 
   const handleOrderStatusChange = async (
-    orderId: string,
+    order: Order,
     nextStatus: OrderStatus
   ) => {
+    if (nextStatus === 'cancelado' && order.status !== 'cancelado') {
+      setConfirmCancelOrder(order);
+      return;
+    }
     try {
-      await updateDoc(doc(db, 'orders', orderId), {
+      await updateDoc(doc(db, 'orders', order.id), {
         status: nextStatus,
         updatedAt: serverTimestamp(),
       });
     } catch (err) {
-      handleFirestoreError(err, OperationType.UPDATE, `orders/${orderId}`);
+      handleFirestoreError(err, OperationType.UPDATE, `orders/${order.id}`);
+    }
+  };
+
+  const handleConfirmAdminCancelOrder = async () => {
+    if (!user || !confirmCancelOrder) return;
+    const target = confirmCancelOrder;
+    setProcessingOrderCancel(true);
+    setOrderActionFeedback(null);
+    try {
+      const outcome = await cancelOrderWithRefundAndStockRestore({
+        order: target,
+        user,
+      });
+      setConfirmCancelOrder(null);
+      setOrderActionFeedback({
+        type: 'success',
+        message: outcome.refundedMp
+          ? `Pedido #${target.orderNumber} cancelado. Dinero devuelto por Mercado Pago${outcome.refundId ? ` (Ref. ${outcome.refundId})` : ''} y stock restaurado.`
+          : `Pedido #${target.orderNumber} cancelado y stock restaurado al inventario.`,
+      });
+    } catch (err) {
+      setOrderActionFeedback({
+        type: 'error',
+        message:
+          err instanceof Error
+            ? err.message
+            : 'No se pudo cancelar el pedido ni procesar la devolución.',
+      });
+    } finally {
+      setProcessingOrderCancel(false);
+    }
+  };
+
+  const handleConfirmTransferPayment = async () => {
+    if (!confirmTransferOrder) return;
+    const target = confirmTransferOrder;
+    setConfirmingTransfer(true);
+    setOrderActionFeedback(null);
+    try {
+      await updateDoc(doc(db, 'orders', target.id), {
+        paymentStatus: 'paid',
+        status: target.status === 'pendiente' ? 'en_confeccion' : target.status,
+        updatedAt: serverTimestamp(),
+      });
+      setConfirmTransferOrder(null);
+      setOrderActionFeedback({
+        type: 'success',
+        message: `Pago de transferencia confirmado para #${target.orderNumber}. El pedido quedó habilitado para confección y envío.`,
+      });
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, `orders/${target.id}`);
+    } finally {
+      setConfirmingTransfer(false);
+    }
+  };
+
+  const handleOpenMpReceipt = async (order: Order) => {
+    if (!user) return;
+    setMpReceiptModal({
+      order,
+      loading: true,
+      detail: null,
+      error: '',
+    });
+    try {
+      const detail = await fetchMercadoPagoPaymentDetails(
+        user,
+        order.id,
+        order.mpPaymentId || ''
+      );
+      setMpReceiptModal({
+        order,
+        loading: false,
+        detail,
+        error: '',
+      });
+    } catch (err) {
+      setMpReceiptModal({
+        order,
+        loading: false,
+        detail: null,
+        error:
+          err instanceof Error
+            ? err.message
+            : 'No se pudo consultar el comprobante en Mercado Pago.',
+      });
+    }
+  };
+
+  const handleDeleteSingleOrder = async () => {
+    if (!confirmDeleteOrder) return;
+    setDeletingOrders(true);
+    try {
+      await deleteDoc(doc(db, 'orders', confirmDeleteOrder.id));
+      setOrderActionFeedback({
+        type: 'success',
+        message: `Pedido #${confirmDeleteOrder.orderNumber} eliminado del historial.`,
+      });
+      setConfirmDeleteOrder(null);
+    } catch (err) {
+      handleFirestoreError(
+        err,
+        OperationType.DELETE,
+        `orders/${confirmDeleteOrder.id}`
+      );
+    } finally {
+      setDeletingOrders(false);
+    }
+  };
+
+  const handleClearAllOrdersHistory = async () => {
+    if (orders.length === 0) return;
+    setDeletingOrders(true);
+    try {
+      const chunkSize = 400;
+      for (let i = 0; i < orders.length; i += chunkSize) {
+        const batch = writeBatch(db);
+        for (const o of orders.slice(i, i + chunkSize)) {
+          batch.delete(doc(db, 'orders', o.id));
+        }
+        await batch.commit();
+      }
+      setConfirmClearAllOrders(false);
+      setOrderActionFeedback({
+        type: 'success',
+        message: 'Se eliminó todo el historial de compras.',
+      });
+    } catch (err) {
+      handleFirestoreError(err, OperationType.DELETE, 'orders');
+    } finally {
+      setDeletingOrders(false);
+    }
+  };
+
+  const handleConfirmCustomerDelete = async () => {
+    if (!confirmCustomerDelete) return;
+    const { customer, mode } = confirmCustomerDelete;
+    setDeletingCustomer(true);
+    try {
+      const customerOrders = orders.filter((o) => o.userId === customer.uid);
+      const chunkSize = 400;
+      for (let i = 0; i < customerOrders.length; i += chunkSize) {
+        const batch = writeBatch(db);
+        for (const o of customerOrders.slice(i, i + chunkSize)) {
+          batch.delete(doc(db, 'orders', o.id));
+        }
+        await batch.commit();
+      }
+
+      if (mode === 'customer_and_orders') {
+        await deleteDoc(doc(db, 'customers', customer.id));
+      } else {
+        await updateDoc(doc(db, 'customers', customer.id), {
+          ordersCount: 0,
+          totalSpent: 0,
+          updatedAt: serverTimestamp(),
+        });
+      }
+      setConfirmCustomerDelete(null);
+    } catch (err) {
+      handleFirestoreError(
+        err,
+        OperationType.DELETE,
+        `customers/${customer.id}`
+      );
+    } finally {
+      setDeletingCustomer(false);
     }
   };
 
@@ -960,6 +1184,19 @@ export function AdminDashboard({
 
         <button
           type="button"
+          onClick={() => setActiveTab('workshops')}
+          className={`inline-flex items-center gap-2 px-4 py-2.5 min-h-[42px] rounded-xl text-xs sm:text-sm font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+            activeTab === 'workshops'
+              ? 'bg-[var(--sk-primary)] text-white'
+              : 'bg-[var(--sk-surface)] border border-[var(--sk-border)] text-[var(--sk-muted)] hover:text-[var(--sk-text)]'
+          }`}
+        >
+          <PlayCircle className="w-4 h-4" />
+          <span>Capacitaciones</span>
+        </button>
+
+        <button
+          type="button"
           onClick={() => setActiveTab('customers')}
           className={`inline-flex items-center gap-2 px-4 py-2.5 min-h-[42px] rounded-xl text-xs sm:text-sm font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
             activeTab === 'customers'
@@ -1206,7 +1443,7 @@ export function AdminDashboard({
                 <div className="flex items-center gap-2 text-[var(--sk-primary)] mb-1">
                   <Truck className="w-4 h-4" />
                   <h2 className="text-sm font-semibold text-[var(--sk-text)]">
-                    Envío y WhatsApp directo
+                    Envío, Pagos y WhatsApp directo
                   </h2>
                 </div>
                 <p className="text-xs text-[var(--sk-muted)] leading-relaxed">
@@ -1223,6 +1460,11 @@ export function AdminDashboard({
                       )})`
                     : ''}
                   <br />
+                  Alias transferencia:{' '}
+                  <strong className="font-mono text-[var(--sk-text)]">
+                    {draftConfig.bankTransferAlias || 'Sin definir'}
+                  </strong>
+                  <br />
                   WhatsApp:{' '}
                   <strong className="font-mono text-[var(--sk-text)]">
                     {draftConfig.texts.whatsappNumber || 'Sin número cargado'}
@@ -1234,7 +1476,7 @@ export function AdminDashboard({
                 onClick={() => setSiteEditorTab('shipping')}
                 className="self-start px-4 py-2 min-h-[38px] bg-[var(--sk-canvas)] border border-[var(--sk-primary)] text-xs font-semibold text-[var(--sk-primary)] rounded-xl cursor-pointer"
               >
-                Editar importe de envío y WhatsApp
+                Configurar envíos, pagos y CBU/Alias
               </button>
             </div>
           </div>
@@ -1455,6 +1697,27 @@ export function AdminDashboard({
       {/* TAB 4: ORDERS MANAGEMENT */}
       {activeTab === 'orders' && (
         <div className="space-y-4">
+          {orderActionFeedback && (
+            <div
+              role="status"
+              className={`p-3.5 rounded-xl border text-xs font-medium flex items-center justify-between gap-3 ${
+                orderActionFeedback.type === 'success'
+                  ? 'bg-[#EBF7F0] border-[#C6E6D4] text-[#2E7D6B]'
+                  : 'bg-[#FDF1F4] border-[#EBC7D3] text-[#9E2A4D]'
+              }`}
+            >
+              <span>{orderActionFeedback.message}</span>
+              <button
+                type="button"
+                onClick={() => setOrderActionFeedback(null)}
+                aria-label="Cerrar aviso"
+                className="p-1 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+          )}
+
           <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
             <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
               <button
@@ -1484,15 +1747,28 @@ export function AdminDashboard({
               ))}
             </div>
 
-            <div className="relative lg:w-64">
-              <Search className="w-4 h-4 text-[var(--sk-muted)] absolute left-3.5 top-1/2 -translate-y-1/2" />
-              <input
-                type="search"
-                value={orderSearch}
-                onChange={(e) => setOrderSearch(e.target.value)}
-                placeholder="Buscar # pedido o cliente..."
-                className="w-full pl-10 pr-3.5 py-2 min-h-[42px] bg-[var(--sk-surface)] border border-[var(--sk-border)] rounded-xl text-sm text-[var(--sk-text)] focus:outline-none focus:border-[var(--sk-primary)]"
-              />
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="relative flex-1 sm:w-64">
+                <Search className="w-4 h-4 text-[var(--sk-muted)] absolute left-3.5 top-1/2 -translate-y-1/2" />
+                <input
+                  type="search"
+                  value={orderSearch}
+                  onChange={(e) => setOrderSearch(e.target.value)}
+                  placeholder="Buscar # pedido o cliente..."
+                  className="w-full pl-10 pr-3.5 py-2 min-h-[42px] bg-[var(--sk-surface)] border border-[var(--sk-border)] rounded-xl text-sm text-[var(--sk-text)] focus:outline-none focus:border-[var(--sk-primary)]"
+                />
+              </div>
+
+              {orders.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setConfirmClearAllOrders(true)}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 min-h-[42px] bg-[var(--sk-surface)] border border-[var(--sk-border)] text-xs font-medium text-[#9E2A4D] hover:bg-[#FDF1F4] rounded-xl whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  <span>Eliminar historial</span>
+                </button>
+              )}
             </div>
           </div>
 
@@ -1506,6 +1782,11 @@ export function AdminDashboard({
             <div className="space-y-3">
               {filteredOrders.map((order) => {
                 const isExpanded = expandedOrderId === order.id;
+                const isTransferPending =
+                  order.paymentMethod === 'transfer' &&
+                  order.paymentStatus === 'pending' &&
+                  order.status !== 'cancelado';
+
                 return (
                   <div
                     key={order.id}
@@ -1519,9 +1800,21 @@ export function AdminDashboard({
                         }
                         className="text-left cursor-pointer min-w-0"
                       >
-                        <p className="font-mono text-sm font-semibold text-[var(--sk-text)]">
-                          #{order.orderNumber} · {order.customerName}
-                        </p>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <p className="font-mono text-sm font-semibold text-[var(--sk-text)]">
+                            #{order.orderNumber} · {order.customerName}
+                          </p>
+                          {isTransferPending && (
+                            <span className="px-2 py-0.5 rounded-lg bg-[#FFF6E5] border border-[#F3D8A4] text-[10px] font-semibold text-[#9A5B13]">
+                              Transferencia por confirmar
+                            </span>
+                          )}
+                          {order.paymentStatus === 'refunded' && (
+                            <span className="px-2 py-0.5 rounded-lg bg-[#EBF7F0] border border-[#C6E6D4] text-[10px] font-semibold text-[#2E7D6B]">
+                              Dinero devuelto
+                            </span>
+                          )}
+                        </div>
                         <p className="text-xs text-[var(--sk-muted)] mt-0.5 truncate">
                           {order.shippingCity} · {order.items.length}{' '}
                           {order.items.length === 1 ? 'ítem' : 'ítems'} ·{' '}
@@ -1531,12 +1824,12 @@ export function AdminDashboard({
                         </p>
                       </button>
 
-                      <div className="flex items-center gap-2.5">
+                      <div className="flex flex-wrap items-center gap-2">
                         <select
                           value={order.status}
                           onChange={(e) =>
                             handleOrderStatusChange(
-                              order.id,
+                              order,
                               e.target.value as OrderStatus
                             )
                           }
@@ -1577,7 +1870,7 @@ export function AdminDashboard({
                           </div>
                           <div>
                             <p className="font-semibold text-[var(--sk-text)] mb-0.5">
-                              Pago y referencia
+                              Pago y comprobante
                             </p>
                             <p>
                               Método:{' '}
@@ -1586,18 +1879,55 @@ export function AdminDashboard({
                                 : order.paymentMethod === 'card'
                                   ? `Tarjeta •••• ${order.paymentLast4}`
                                   : order.paymentMethod === 'transfer'
-                                    ? 'Transferencia'
+                                    ? 'Transferencia bancaria'
                                     : 'Contra entrega'}
                             </p>
                             <p>Ref: {order.paymentReference}</p>
                             <p>
                               Estado pago:{' '}
-                              {order.paymentStatus === 'paid'
-                                ? 'Acreditado'
-                                : 'Pendiente'}
+                              <strong className="text-[var(--sk-text)]">
+                                {order.paymentStatus === 'paid'
+                                  ? 'Acreditado'
+                                  : order.paymentStatus === 'refunded'
+                                    ? `Reembolsado${order.refundId ? ` (#${order.refundId})` : ''}`
+                                    : 'Pendiente'}
+                              </strong>
                             </p>
                           </div>
                         </div>
+
+                        {order.paymentMethod === 'transfer' &&
+                          order.transferReceiptUrl && (
+                            <div className="p-3 bg-[var(--sk-canvas)] border border-[var(--sk-border)] rounded-xl flex flex-wrap items-center justify-between gap-3">
+                              <div className="flex items-center gap-3">
+                                <img
+                                  src={order.transferReceiptUrl}
+                                  alt={`Comprobante de transferencia ${order.orderNumber}`}
+                                  className="w-12 h-12 rounded-lg object-cover border border-[var(--sk-border)]"
+                                />
+                                <div>
+                                  <p className="font-semibold text-[var(--sk-text)]">
+                                    Comprobante de transferencia recibido
+                                  </p>
+                                  <p className="text-[11px] text-[var(--sk-muted)]">
+                                    Verificá la acreditación antes de habilitar el envío.
+                                  </p>
+                                </div>
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setTransferPreviewUrl(
+                                    order.transferReceiptUrl!
+                                  )
+                                }
+                                className="inline-flex items-center gap-1.5 px-3 py-2 min-h-[36px] bg-[var(--sk-surface)] border border-[var(--sk-border)] rounded-xl text-xs font-medium text-[var(--sk-text)] cursor-pointer"
+                              >
+                                <FileImage className="w-3.5 h-3.5 text-[var(--sk-primary)]" />
+                                <span>Ampliar comprobante</span>
+                              </button>
+                            </div>
+                          )}
 
                         <div className="bg-[var(--sk-canvas)] border border-[var(--sk-border)] rounded-xl p-3 space-y-2">
                           <p className="font-semibold text-[var(--sk-text)]">
@@ -1631,7 +1961,59 @@ export function AdminDashboard({
                           ))}
                         </div>
 
-                        <div className="flex justify-end">
+                        <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                          <div className="flex flex-wrap items-center gap-2">
+                            {isTransferPending && (
+                              <button
+                                type="button"
+                                onClick={() => setConfirmTransferOrder(order)}
+                                className="inline-flex items-center gap-1.5 px-3.5 py-2 min-h-[38px] bg-[#2E7D6B] hover:opacity-90 text-white rounded-xl text-xs font-semibold cursor-pointer"
+                              >
+                                <CheckCircle2 className="w-3.5 h-3.5" />
+                                <span>Confirmar pago y habilitar envío</span>
+                              </button>
+                            )}
+
+                            {order.paymentMethod === 'mercadopago' &&
+                              (order.paymentStatus === 'paid' ||
+                                order.paymentStatus === 'refunded' ||
+                                Boolean(order.mpPaymentId)) && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleOpenMpReceipt(order)}
+                                  className="inline-flex items-center gap-1.5 px-3.5 py-2 min-h-[38px] bg-[#E8F4FD] border border-[#CBE6F7] text-[#007BB5] rounded-xl text-xs font-semibold cursor-pointer"
+                                >
+                                  <Receipt className="w-3.5 h-3.5" />
+                                  <span>Ver comprobante Mercado Pago</span>
+                                </button>
+                              )}
+
+                            {order.status !== 'cancelado' && (
+                              <button
+                                type="button"
+                                onClick={() => setConfirmCancelOrder(order)}
+                                className="inline-flex items-center gap-1.5 px-3.5 py-2 min-h-[38px] bg-[#FDF1F4] border border-[#EBC7D3] text-[#9E2A4D] rounded-xl text-xs font-semibold cursor-pointer"
+                              >
+                                <RotateCcw className="w-3.5 h-3.5" />
+                                <span>
+                                  {order.paymentMethod === 'mercadopago' &&
+                                  order.paymentStatus === 'paid'
+                                    ? 'Cancelar y devolver dinero'
+                                    : 'Cancelar pedido'}
+                                </span>
+                              </button>
+                            )}
+
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeleteOrder(order)}
+                              className="inline-flex items-center gap-1.5 px-3 py-2 min-h-[38px] bg-[var(--sk-canvas)] border border-[var(--sk-border)] text-[#9E2A4D] hover:bg-[#FDF1F4] rounded-xl text-xs font-medium cursor-pointer"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                              <span>Eliminar pedido</span>
+                            </button>
+                          </div>
+
                           <a
                             href={buildWhatsAppUrl(
                               order.customerPhone ||
@@ -1680,6 +2062,10 @@ export function AdminDashboard({
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               {filteredCustomers.map((cust) => {
                 const isEditingNote = editingNoteUid === cust.id;
+                const custOrdersCount = orders.filter(
+                  (o) => o.userId === cust.uid
+                ).length;
+
                 return (
                   <div
                     key={cust.id}
@@ -1708,7 +2094,7 @@ export function AdminDashboard({
                       </div>
                     </div>
 
-                    <div className="pt-3 border-t border-[var(--sk-border)]">
+                    <div className="pt-3 border-t border-[var(--sk-border)] space-y-3">
                       {isEditingNote ? (
                         <div className="space-y-2">
                           <textarea
@@ -1755,6 +2141,36 @@ export function AdminDashboard({
                           </button>
                         </div>
                       )}
+
+                      <div className="pt-2 border-t border-[var(--sk-border)] flex flex-wrap items-center justify-end gap-2">
+                        {custOrdersCount > 0 && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setConfirmCustomerDelete({
+                                customer: cust,
+                                mode: 'orders_only',
+                              })
+                            }
+                            className="px-2.5 py-1.5 text-[11px] font-medium text-[#9A5B13] bg-[#FFF6E5] border border-[#F3D8A4] rounded-lg cursor-pointer"
+                          >
+                            Eliminar historial ({custOrdersCount})
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setConfirmCustomerDelete({
+                              customer: cust,
+                              mode: 'customer_and_orders',
+                            })
+                          }
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-medium text-[#9E2A4D] bg-[#FDF1F4] border border-[#EBC7D3] rounded-lg cursor-pointer"
+                        >
+                          <Trash2 className="w-3 h-3" />
+                          <span>Eliminar cliente e historial</span>
+                        </button>
+                      </div>
                     </div>
                   </div>
                 );
@@ -1762,6 +2178,17 @@ export function AdminDashboard({
             </div>
           )}
         </div>
+      )}
+
+      {/* TAB: CAPACITACIONES Y MEMBRESÍA */}
+      {activeTab === 'workshops' && user && (
+        <AdminWorkshopsTab
+          user={user}
+          draftConfig={draftConfig}
+          onChangeDraft={onChangeDraft}
+          onSaveSiteConfig={onSaveSiteConfig}
+          savingSiteConfig={savingSiteConfig}
+        />
       )}
 
       {/* TAB 6: SUPERADMIN TEAM & ADMIN CREATION */}
@@ -1956,6 +2383,407 @@ export function AdminDashboard({
                 </div>
               </div>
             )}
+          </div>
+        </div>
+      )}
+
+      {/* MODAL: Admin Confirm Order Cancellation & Auto-Refund */}
+      {confirmCancelOrder && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-[#1E1B24]/50 backdrop-blur-sm p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Confirmar cancelación y devolución"
+          onClick={() => !processingOrderCancel && setConfirmCancelOrder(null)}
+        >
+          <div
+            className="w-full max-w-md bg-white border border-[#E7DCF5] rounded-2xl p-6 space-y-4 shadow-xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start gap-3">
+              <div className="w-10 h-10 rounded-xl bg-[#FDF1F4] text-[#9E2A4D] flex items-center justify-center shrink-0">
+                <AlertTriangle className="w-5 h-5" />
+              </div>
+              <div>
+                <h2 className="font-display text-2xl font-semibold text-[#1E1B24]">
+                  ¿Cancelar pedido #{confirmCancelOrder.orderNumber}?
+                </h2>
+                <p className="text-xs text-[#5A506B] mt-1 leading-relaxed">
+                  {confirmCancelOrder.paymentMethod === 'mercadopago' &&
+                  confirmCancelOrder.paymentStatus === 'paid' ? (
+                    <>
+                      Se cancelará el pedido de{' '}
+                      <strong className="text-[#1E1B24]">
+                        {confirmCancelOrder.customerName}
+                      </strong>
+                      , se emitirá una{' '}
+                      <strong className="text-[#1E1B24]">
+                        devolución automática de{' '}
+                        {formatCurrency(confirmCancelOrder.total)}
+                      </strong>{' '}
+                      por Mercado Pago y se restaurará el stock en catálogo.
+                    </>
+                  ) : (
+                    <>
+                      Se cancelará el pedido de{' '}
+                      <strong className="text-[#1E1B24]">
+                        {confirmCancelOrder.customerName}
+                      </strong>{' '}
+                      y se devolverán las unidades al inventario.
+                    </>
+                  )}
+                </p>
+              </div>
+            </div>
+            <div className="flex flex-wrap items-center justify-end gap-2.5 pt-2">
+              <button
+                type="button"
+                disabled={processingOrderCancel}
+                onClick={() => setConfirmCancelOrder(null)}
+                className="px-4 py-2.5 min-h-[40px] bg-white border border-[#E7DCF5] text-xs font-medium text-[#5A506B] rounded-xl cursor-pointer"
+              >
+                Volver
+              </button>
+              <button
+                type="button"
+                disabled={processingOrderCancel}
+                onClick={handleConfirmAdminCancelOrder}
+                className="inline-flex items-center gap-1.5 px-4 py-2.5 min-h-[40px] bg-[#9E2A4D] hover:bg-[#821E3D] text-white text-xs font-semibold rounded-xl cursor-pointer"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                <span>
+                  {processingOrderCancel
+                    ? 'Procesando devolución...'
+                    : confirmCancelOrder.paymentMethod === 'mercadopago' &&
+                        confirmCancelOrder.paymentStatus === 'paid'
+                      ? 'Confirmar y devolver dinero'
+                      : 'Confirmar cancelación'}
+                </span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL: Confirm Bank Transfer Payment */}
+      {confirmTransferOrder && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-[#1E1B24]/50 backdrop-blur-sm p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Confirmar pago por transferencia"
+          onClick={() => !confirmingTransfer && setConfirmTransferOrder(null)}
+        >
+          <div
+            className="w-full max-w-md bg-white border border-[#E7DCF5] rounded-2xl p-6 space-y-4 shadow-xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <h2 className="font-display text-2xl font-semibold text-[#1E1B24]">
+              ¿Confirmar pago recibido?
+            </h2>
+            <p className="text-xs text-[#5A506B] leading-relaxed">
+              Al confirmar la transferencia de{' '}
+              <strong className="text-[#1E1B24]">
+                {confirmTransferOrder.customerName}
+              </strong>{' '}
+              por{' '}
+              <strong className="font-mono text-[#1E1B24]">
+                {formatCurrency(confirmTransferOrder.total)}
+              </strong>{' '}
+              (Ref. {confirmTransferOrder.paymentReference}), el pedido{' '}
+              <strong className="font-mono">
+                #{confirmTransferOrder.orderNumber}
+              </strong>{' '}
+              pasará a pago acreditado y estado &ldquo;En confección&rdquo; listo para despachar.
+            </p>
+            <div className="flex items-center justify-end gap-2.5 pt-2">
+              <button
+                type="button"
+                disabled={confirmingTransfer}
+                onClick={() => setConfirmTransferOrder(null)}
+                className="px-4 py-2.5 min-h-[40px] bg-white border border-[#E7DCF5] text-xs font-medium text-[#5A506B] rounded-xl cursor-pointer"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                disabled={confirmingTransfer}
+                onClick={handleConfirmTransferPayment}
+                className="inline-flex items-center gap-1.5 px-4 py-2.5 min-h-[40px] bg-[#2E7D6B] hover:opacity-90 text-white text-xs font-semibold rounded-xl cursor-pointer"
+              >
+                <CheckCircle2 className="w-3.5 h-3.5" />
+                <span>
+                  {confirmingTransfer ? 'Confirmando...' : 'Sí, pago recibido'}
+                </span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL: Delete Single Order or Clear All Orders History */}
+      {(confirmDeleteOrder || confirmClearAllOrders) && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-[#1E1B24]/50 backdrop-blur-sm p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Confirmar eliminación de historial"
+          onClick={() => {
+            if (!deletingOrders) {
+              setConfirmDeleteOrder(null);
+              setConfirmClearAllOrders(false);
+            }
+          }}
+        >
+          <div
+            className="w-full max-w-md bg-white border border-[#E7DCF5] rounded-2xl p-6 space-y-4 shadow-xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <h2 className="font-display text-2xl font-semibold text-[#1E1B24]">
+              {confirmClearAllOrders
+                ? `¿Vaciar todo el historial (${orders.length})?`
+                : `¿Eliminar pedido #${confirmDeleteOrder?.orderNumber}?`}
+            </h2>
+            <p className="text-xs text-[#5A506B] leading-relaxed">
+              {confirmClearAllOrders
+                ? 'Esta acción eliminará permanentemente todos los pedidos registrados en el historial de compras. No se puede deshacer.'
+                : 'Se eliminará permanentemente este pedido del historial de compras.'}
+            </p>
+            <div className="flex items-center justify-end gap-2.5 pt-2">
+              <button
+                type="button"
+                disabled={deletingOrders}
+                onClick={() => {
+                  setConfirmDeleteOrder(null);
+                  setConfirmClearAllOrders(false);
+                }}
+                className="px-4 py-2.5 min-h-[40px] bg-white border border-[#E7DCF5] text-xs font-medium text-[#5A506B] rounded-xl cursor-pointer"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                disabled={deletingOrders}
+                onClick={
+                  confirmClearAllOrders
+                    ? handleClearAllOrdersHistory
+                    : handleDeleteSingleOrder
+                }
+                className="inline-flex items-center gap-1.5 px-4 py-2.5 min-h-[40px] bg-[#9E2A4D] text-white text-xs font-semibold rounded-xl cursor-pointer"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                <span>
+                  {deletingOrders ? 'Eliminando...' : 'Confirmar eliminación'}
+                </span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL: Delete Customer and/or Purchase History */}
+      {confirmCustomerDelete && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-[#1E1B24]/50 backdrop-blur-sm p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Confirmar eliminación de cliente e historial"
+          onClick={() => !deletingCustomer && setConfirmCustomerDelete(null)}
+        >
+          <div
+            className="w-full max-w-md bg-white border border-[#E7DCF5] rounded-2xl p-6 space-y-4 shadow-xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <h2 className="font-display text-2xl font-semibold text-[#1E1B24]">
+              {confirmCustomerDelete.mode === 'customer_and_orders'
+                ? `¿Eliminar cliente ${confirmCustomerDelete.customer.name}?`
+                : `¿Eliminar historial de ${confirmCustomerDelete.customer.name}?`}
+            </h2>
+            <p className="text-xs text-[#5A506B] leading-relaxed">
+              {confirmCustomerDelete.mode === 'customer_and_orders'
+                ? 'Se eliminará el perfil del cliente junto con todo su historial de compras asociado. Esta acción no se puede deshacer.'
+                : 'Se eliminarán todos los pedidos históricos de este cliente y su contador volverá a 0, conservando sus datos de contacto.'}
+            </p>
+            <div className="flex items-center justify-end gap-2.5 pt-2">
+              <button
+                type="button"
+                disabled={deletingCustomer}
+                onClick={() => setConfirmCustomerDelete(null)}
+                className="px-4 py-2.5 min-h-[40px] bg-white border border-[#E7DCF5] text-xs font-medium text-[#5A506B] rounded-xl cursor-pointer"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                disabled={deletingCustomer}
+                onClick={handleConfirmCustomerDelete}
+                className="inline-flex items-center gap-1.5 px-4 py-2.5 min-h-[40px] bg-[#9E2A4D] text-white text-xs font-semibold rounded-xl cursor-pointer"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                <span>
+                  {deletingCustomer ? 'Eliminando...' : 'Confirmar eliminación'}
+                </span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL: Mercado Pago Linked Receipt Viewer */}
+      {mpReceiptModal && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-[#1E1B24]/50 backdrop-blur-sm p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Comprobante de Mercado Pago"
+          onClick={() => setMpReceiptModal(null)}
+        >
+          <div
+            className="w-full max-w-md bg-white border border-[#E7DCF5] rounded-2xl p-6 space-y-4 shadow-xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2">
+                <Receipt className="w-5 h-5 text-[#009EE3]" />
+                <h2 className="font-display text-2xl font-semibold text-[#1E1B24]">
+                  Comprobante Mercado Pago
+                </h2>
+              </div>
+              <button
+                type="button"
+                onClick={() => setMpReceiptModal(null)}
+                className="w-9 h-9 flex items-center justify-center rounded-xl text-[#5A506B] hover:bg-[#F4EFFB] cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-4 bg-[#FCFAFE] border border-[#E7DCF5] rounded-xl space-y-2 text-xs">
+              <div className="flex justify-between">
+                <span className="text-[#5A506B]">Pedido</span>
+                <span className="font-mono font-semibold text-[#1E1B24]">
+                  #{mpReceiptModal.order.orderNumber}
+                </span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-[#5A506B]">ID Operación MP</span>
+                <span className="font-mono font-semibold text-[#1E1B24]">
+                  {mpReceiptModal.detail?.paymentId ||
+                    mpReceiptModal.order.mpPaymentId ||
+                    mpReceiptModal.order.paymentReference}
+                </span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-[#5A506B]">Importe</span>
+                <span className="font-mono font-semibold text-[#1E1B24]">
+                  {formatCurrency(
+                    mpReceiptModal.detail?.transactionAmount ||
+                      mpReceiptModal.order.total
+                  )}
+                </span>
+              </div>
+              {(mpReceiptModal.detail?.paymentMethodType ||
+                mpReceiptModal.order.mpPaymentMethodType) && (
+                <div className="flex justify-between">
+                  <span className="text-[#5A506B]">Medio de pago</span>
+                  <span className="font-medium text-[#1E1B24] uppercase">
+                    {mpReceiptModal.detail?.paymentMethodType ||
+                      mpReceiptModal.order.mpPaymentMethodType}
+                    {mpReceiptModal.detail?.last4
+                      ? ` •••• ${mpReceiptModal.detail.last4}`
+                      : ''}
+                  </span>
+                </div>
+              )}
+              {mpReceiptModal.detail?.payerEmail && (
+                <div className="flex justify-between">
+                  <span className="text-[#5A506B]">Pagador en MP</span>
+                  <span className="text-[#1E1B24]">
+                    {mpReceiptModal.detail.payerEmail}
+                  </span>
+                </div>
+              )}
+              {mpReceiptModal.detail?.dateApproved && (
+                <div className="flex justify-between">
+                  <span className="text-[#5A506B]">Acreditado el</span>
+                  <span className="text-[#1E1B24]">
+                    {new Date(
+                      mpReceiptModal.detail.dateApproved
+                    ).toLocaleString('es-AR')}
+                  </span>
+                </div>
+              )}
+              {mpReceiptModal.order.paymentStatus === 'refunded' && (
+                <div className="flex justify-between text-[#2E7D6B] font-semibold pt-1 border-t border-[#EAE1F4]">
+                  <span>Estado</span>
+                  <span>
+                    Reembolsado
+                    {mpReceiptModal.order.refundId
+                      ? ` (#${mpReceiptModal.order.refundId})`
+                      : ''}
+                  </span>
+                </div>
+              )}
+            </div>
+
+            {mpReceiptModal.loading && (
+              <p className="text-xs text-[#5A506B] text-center">
+                Consultando detalle actualizado en Mercado Pago...
+              </p>
+            )}
+            {mpReceiptModal.error && (
+              <p className="text-xs text-[#9E2A4D]">{mpReceiptModal.error}</p>
+            )}
+
+            {(mpReceiptModal.detail?.receiptUrl ||
+              mpReceiptModal.order.mpReceiptUrl) && (
+              <a
+                href={
+                  mpReceiptModal.detail?.receiptUrl ||
+                  mpReceiptModal.order.mpReceiptUrl
+                }
+                target="_blank"
+                rel="noopener noreferrer"
+                className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 min-h-[42px] bg-[#009EE3] hover:bg-[#0086C3] text-white text-xs font-semibold rounded-xl"
+              >
+                <span>Abrir comprobante oficial de Mercado Pago</span>
+                <ExternalLink className="w-3.5 h-3.5" />
+              </a>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* MODAL: Bank Transfer Receipt Image Lightbox */}
+      {transferPreviewUrl && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-[#1E1B24]/70 backdrop-blur-sm p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Comprobante de transferencia"
+          onClick={() => setTransferPreviewUrl(null)}
+        >
+          <div
+            className="max-w-lg w-full bg-white rounded-2xl p-4 space-y-3"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between">
+              <p className="text-sm font-semibold text-[#1E1B24]">
+                Comprobante de transferencia
+              </p>
+              <button
+                type="button"
+                onClick={() => setTransferPreviewUrl(null)}
+                className="w-8 h-8 flex items-center justify-center rounded-lg text-[#5A506B] hover:bg-[#F4EFFB] cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <img
+              src={transferPreviewUrl}
+              alt="Comprobante de transferencia"
+              className="w-full max-h-[70vh] object-contain rounded-xl border border-[#E7DCF5]"
+            />
           </div>
         </div>
       )}

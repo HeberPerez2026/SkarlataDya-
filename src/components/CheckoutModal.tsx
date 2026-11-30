@@ -12,6 +12,8 @@ import {
   MessageCircle,
   ExternalLink,
   RefreshCw,
+  Upload,
+  Trash2,
 } from 'lucide-react';
 import { User } from 'firebase/auth';
 import {
@@ -29,8 +31,14 @@ import {
   OperationType,
   signInWithGoogle,
 } from '../firebase';
-import { CartItem, MercadoPagoStatus, PaymentMethod } from '../types';
+import {
+  CartItem,
+  EnabledPaymentMethods,
+  MercadoPagoStatus,
+  PaymentMethod,
+} from '../types';
 import { formatCurrency, buildWhatsAppUrl } from '../data/starterCatalog';
+import { compressReceiptImageFile } from '../utils/orderActions';
 
 interface CheckoutModalProps {
   isOpen: boolean;
@@ -39,6 +47,10 @@ interface CheckoutModalProps {
   user: User | null;
   shippingCost: number;
   freeShippingThreshold: number;
+  enabledPaymentMethods: EnabledPaymentMethods;
+  bankTransferAlias: string;
+  bankTransferCbu: string;
+  bankTransferHolder: string;
   whatsappNumber: string;
   brandName: string;
   onOrderCompleted: () => void;
@@ -82,6 +94,10 @@ export function CheckoutModal({
   user,
   shippingCost: configuredShippingCost,
   freeShippingThreshold,
+  enabledPaymentMethods,
+  bankTransferAlias,
+  bankTransferCbu,
+  bankTransferHolder,
   whatsappNumber,
   brandName,
   onOrderCompleted,
@@ -93,15 +109,22 @@ export function CheckoutModal({
   const [shippingCity, setShippingCity] = useState('');
   const [shippingAddress, setShippingAddress] = useState('');
 
-  const [paymentMethod, setPaymentMethod] =
-    useState<PaymentMethod>('mercadopago');
+  const enabledMethods = (
+    ['mercadopago', 'card', 'transfer', 'cod'] as PaymentMethod[]
+  ).filter((method) => enabledPaymentMethods?.[method] !== false);
+
+  const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>(
+    enabledMethods[0] || 'mercadopago'
+  );
   const [mpStatus, setMpStatus] = useState<MercadoPagoStatus | null>(null);
   const [cardNumber, setCardNumber] = useState('');
   const [cardExpiry, setCardExpiry] = useState('');
   const [cardCvv, setCardCvv] = useState('');
   const [cardHolder, setCardHolder] = useState('');
   const [transferRef, setTransferRef] = useState('');
-  const [copiedAlias, setCopiedAlias] = useState(false);
+  const [transferReceiptUrl, setTransferReceiptUrl] = useState('');
+  const [uploadingReceipt, setUploadingReceipt] = useState(false);
+  const [copiedField, setCopiedField] = useState<'alias' | 'cbu' | null>(null);
 
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
@@ -158,6 +181,16 @@ export function CheckoutModal({
     }
   }, [isOpen, user]);
 
+  // Keep selected payment method synced with admin-enabled payment methods
+  useEffect(() => {
+    if (
+      enabledMethods.length > 0 &&
+      !enabledMethods.includes(paymentMethod)
+    ) {
+      setPaymentMethod(enabledMethods[0]);
+    }
+  }, [enabledPaymentMethods, paymentMethod]);
+
   // Listen for Mercado Pago return postMessage from popup
   const verifyMercadoPagoPayment = async (
     orderId: string,
@@ -193,15 +226,28 @@ export function CheckoutModal({
         approved: boolean;
         status: string;
         paymentId: string;
+        receiptUrl?: string;
+        paymentMethodType?: string;
       };
 
       if (result.approved) {
+        const finalMpId = String(result.paymentId || paymentId || '').slice(
+          0,
+          64
+        );
         await updateDoc(doc(db, 'orders', orderId), {
           paymentStatus: 'paid',
-          paymentReference: `MP-${result.paymentId || paymentId || 'OK'}`.slice(
-            0,
-            64
-          ),
+          paymentReference: `MP-${finalMpId || 'OK'}`.slice(0, 64),
+          mpPaymentId: finalMpId,
+          mpReceiptUrl:
+            typeof result.receiptUrl === 'string' &&
+            result.receiptUrl.startsWith('https://')
+              ? result.receiptUrl.slice(0, 500)
+              : '',
+          mpPaymentMethodType:
+            typeof result.paymentMethodType === 'string'
+              ? result.paymentMethodType.slice(0, 60)
+              : '',
           updatedAt: serverTimestamp(),
         });
         setPendingMpOrder(null);
@@ -274,13 +320,39 @@ export function CheckoutModal({
   const shippingCost = qualifiesFree ? 0 : configuredShippingCost;
   const total = subtotal + shippingCost;
 
-  const handleCopyAlias = async () => {
+  const handleCopyText = async (text: string, field: 'alias' | 'cbu') => {
     try {
-      await navigator.clipboard.writeText('SKARLATA.DYA.COSTURA');
-      setCopiedAlias(true);
-      window.setTimeout(() => setCopiedAlias(false), 2000);
+      await navigator.clipboard.writeText(text);
     } catch {
-      setCopiedAlias(true);
+      // Ignore clipboard failures
+    }
+    setCopiedField(field);
+    window.setTimeout(() => setCopiedField(null), 2000);
+  };
+
+  const handleTransferReceiptUpload = async (
+    e: React.ChangeEvent<HTMLInputElement>
+  ) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setErrorMsg('');
+    if (!file.type.startsWith('image/')) {
+      setErrorMsg('Subí una imagen JPG, PNG o WebP de tu comprobante.');
+      return;
+    }
+    setUploadingReceipt(true);
+    try {
+      const dataUrl = await compressReceiptImageFile(file);
+      setTransferReceiptUrl(dataUrl);
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error
+          ? err.message
+          : 'No pudimos procesar la imagen del comprobante.'
+      );
+    } finally {
+      setUploadingReceipt(false);
+      e.target.value = '';
     }
   };
 
@@ -290,6 +362,20 @@ export function CheckoutModal({
 
     if (items.length === 0) {
       setErrorMsg('Tu bolsa está vacía.');
+      return;
+    }
+
+    if (enabledMethods.length === 0) {
+      setErrorMsg(
+        'Por el momento no hay métodos de pago habilitados en la tienda.'
+      );
+      return;
+    }
+
+    if (enabledPaymentMethods?.[paymentMethod] === false) {
+      setErrorMsg(
+        'El método de pago elegido fue bloqueado por la tienda. Seleccioná otro disponible.'
+      );
       return;
     }
 
@@ -342,15 +428,18 @@ export function CheckoutModal({
       paymentReference = `TX-${Date.now().toString(36).toUpperCase()}`;
       paymentStatus = 'paid';
     } else if (paymentMethod === 'transfer') {
-      if (transferRef.trim().length < 3) {
+      if (transferRef.trim().length < 3 && !transferReceiptUrl) {
         setErrorMsg(
-          'Ingresá el número de comprobante o referencia de transferencia.'
+          'Ingresá el número de operación o adjuntá la imagen del comprobante de transferencia.'
         );
         return;
       }
       paymentLast4 = '';
-      paymentReference = transferRef.trim().slice(0, 64);
-      paymentStatus = 'paid';
+      paymentReference =
+        transferRef.trim().length >= 3
+          ? transferRef.trim().slice(0, 64)
+          : `COMP-${Date.now().toString(36).toUpperCase()}`;
+      paymentStatus = 'pending';
     } else if (paymentMethod === 'mercadopago') {
       paymentLast4 = '';
       paymentReference = 'MP-PENDIENTE';
@@ -417,6 +506,9 @@ export function CheckoutModal({
         paymentStatus,
         paymentLast4,
         paymentReference,
+        ...(paymentMethod === 'transfer' && transferReceiptUrl
+          ? { transferReceiptUrl: transferReceiptUrl.slice(0, 350000) }
+          : {}),
         status: 'pendiente',
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
@@ -531,11 +623,13 @@ export function CheckoutModal({
         return;
       }
 
-      // Clear sensitive card state immediately
+      // Clear sensitive card state & upload preview immediately
       setCardNumber('');
       setCardCvv('');
       setCardExpiry('');
       setCardHolder('');
+      setTransferRef('');
+      setTransferReceiptUrl('');
 
       setConfirmedOrder({
         orderNumber,
@@ -622,11 +716,23 @@ export function CheckoutModal({
                 Pedido #{confirmedOrder.orderNumber}
               </h3>
               <p className="text-sm text-[#5A506B] mt-2 max-w-md mx-auto">
-                Recibimos tu solicitud de confección y el resumen de pago por{' '}
-                <strong className="font-mono tabular-nums text-[#1E1B24]">
-                  {formatCurrency(confirmedOrder.total)}
-                </strong>
-                . Podés seguir el avance en tiempo real desde Mis Pedidos.
+                {confirmedOrder.paymentMethod === 'transfer' ? (
+                  <>
+                    Recibimos tu comprobante de transferencia por{' '}
+                    <strong className="font-mono tabular-nums text-[#1E1B24]">
+                      {formatCurrency(confirmedOrder.total)}
+                    </strong>
+                    . El administrador verificará la acreditación para confirmar el pago y avanzar con tu envío.
+                  </>
+                ) : (
+                  <>
+                    Recibimos tu solicitud de confección y el resumen de pago por{' '}
+                    <strong className="font-mono tabular-nums text-[#1E1B24]">
+                      {formatCurrency(confirmedOrder.total)}
+                    </strong>
+                    . Podés seguir el avance en tiempo real desde Mis Pedidos.
+                  </>
+                )}
               </p>
             </div>
 
@@ -812,82 +918,98 @@ export function CheckoutModal({
                 2. Método de pago
               </h3>
 
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-                <button
-                  type="button"
-                  onClick={() => setPaymentMethod('mercadopago')}
-                  className={`flex items-center gap-2 px-3 py-3 min-h-[46px] rounded-xl text-xs font-medium border transition-colors cursor-pointer ${
-                    paymentMethod === 'mercadopago'
-                      ? 'bg-[#E8F4FD] border-[#009EE3] text-[#1E1B24]'
-                      : 'bg-white border-[#E7DCF5] text-[#5A506B]'
-                  }`}
-                >
-                  <Wallet className="w-4 h-4 text-[#009EE3] shrink-0" />
-                  <span>Mercado Pago</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setPaymentMethod('card')}
-                  className={`flex items-center gap-2 px-3 py-3 min-h-[46px] rounded-xl text-xs font-medium border transition-colors cursor-pointer ${
-                    paymentMethod === 'card'
-                      ? 'bg-[#F4EFFB] border-[#7852B2] text-[#1E1B24]'
-                      : 'bg-white border-[#E7DCF5] text-[#5A506B]'
-                  }`}
-                >
-                  <CreditCard className="w-4 h-4 text-[#7852B2] shrink-0" />
-                  <span>Tarjeta</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setPaymentMethod('transfer')}
-                  className={`flex items-center gap-2 px-3 py-3 min-h-[46px] rounded-xl text-xs font-medium border transition-colors cursor-pointer ${
-                    paymentMethod === 'transfer'
-                      ? 'bg-[#F4EFFB] border-[#7852B2] text-[#1E1B24]'
-                      : 'bg-white border-[#E7DCF5] text-[#5A506B]'
-                  }`}
-                >
-                  <Landmark className="w-4 h-4 text-[#7852B2] shrink-0" />
-                  <span>Transferencia</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setPaymentMethod('cod')}
-                  className={`flex items-center gap-2 px-3 py-3 min-h-[46px] rounded-xl text-xs font-medium border transition-colors cursor-pointer ${
-                    paymentMethod === 'cod'
-                      ? 'bg-[#F4EFFB] border-[#7852B2] text-[#1E1B24]'
-                      : 'bg-white border-[#E7DCF5] text-[#5A506B]'
-                  }`}
-                >
-                  <Banknote className="w-4 h-4 text-[#7852B2] shrink-0" />
-                  <span>Contra entrega</span>
-                </button>
-              </div>
-
-              {paymentMethod === 'mercadopago' && (
-                <div className="p-4 bg-[#F4FAFE] border border-[#CBE6F7] rounded-xl space-y-1.5 text-xs">
-                  {mpStatus?.connected ? (
-                    <>
-                      <p className="font-semibold text-[#1E1B24]">
-                        Cobro automatizado conectado ({mpStatus.nickname || 'Mercado Pago'})
-                      </p>
-                      <p className="text-[#5A506B] leading-relaxed">
-                        Al confirmar, te abrimos Checkout Pro de Mercado Pago para abonar con saldo en cuenta, tarjeta en cuotas o débito de forma automática.
-                      </p>
-                    </>
-                  ) : (
-                    <>
-                      <p className="font-semibold text-[#9A5B13]">
-                        Mercado Pago pendiente de vinculación por la tienda
-                      </p>
-                      <p className="text-[#5A506B] leading-relaxed">
-                        El administrador todavía no conectó la cuenta por OAuth. Podés elegir Tarjeta, Transferencia o Contra entrega para finalizar tu compra ahora.
-                      </p>
-                    </>
+              {enabledMethods.length === 0 ? (
+                <div className="p-4 bg-[#FDF1F4] border border-[#EBC7D3] rounded-xl text-xs font-medium text-[#9E2A4D]">
+                  La tienda bloqueó temporalmente los métodos de pago en línea. Consultá por WhatsApp para coordinar tu pedido.
+                </div>
+              ) : (
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                  {enabledMethods.includes('mercadopago') && (
+                    <button
+                      type="button"
+                      onClick={() => setPaymentMethod('mercadopago')}
+                      className={`flex items-center gap-2 px-3 py-3 min-h-[46px] rounded-xl text-xs font-medium border transition-colors cursor-pointer ${
+                        paymentMethod === 'mercadopago'
+                          ? 'bg-[#E8F4FD] border-[#009EE3] text-[#1E1B24]'
+                          : 'bg-white border-[#E7DCF5] text-[#5A506B]'
+                      }`}
+                    >
+                      <Wallet className="w-4 h-4 text-[#009EE3] shrink-0" />
+                      <span>Mercado Pago</span>
+                    </button>
+                  )}
+                  {enabledMethods.includes('card') && (
+                    <button
+                      type="button"
+                      onClick={() => setPaymentMethod('card')}
+                      className={`flex items-center gap-2 px-3 py-3 min-h-[46px] rounded-xl text-xs font-medium border transition-colors cursor-pointer ${
+                        paymentMethod === 'card'
+                          ? 'bg-[#F4EFFB] border-[#7852B2] text-[#1E1B24]'
+                          : 'bg-white border-[#E7DCF5] text-[#5A506B]'
+                      }`}
+                    >
+                      <CreditCard className="w-4 h-4 text-[#7852B2] shrink-0" />
+                      <span>Tarjeta</span>
+                    </button>
+                  )}
+                  {enabledMethods.includes('transfer') && (
+                    <button
+                      type="button"
+                      onClick={() => setPaymentMethod('transfer')}
+                      className={`flex items-center gap-2 px-3 py-3 min-h-[46px] rounded-xl text-xs font-medium border transition-colors cursor-pointer ${
+                        paymentMethod === 'transfer'
+                          ? 'bg-[#F4EFFB] border-[#7852B2] text-[#1E1B24]'
+                          : 'bg-white border-[#E7DCF5] text-[#5A506B]'
+                      }`}
+                    >
+                      <Landmark className="w-4 h-4 text-[#7852B2] shrink-0" />
+                      <span>Transferencia</span>
+                    </button>
+                  )}
+                  {enabledMethods.includes('cod') && (
+                    <button
+                      type="button"
+                      onClick={() => setPaymentMethod('cod')}
+                      className={`flex items-center gap-2 px-3 py-3 min-h-[46px] rounded-xl text-xs font-medium border transition-colors cursor-pointer ${
+                        paymentMethod === 'cod'
+                          ? 'bg-[#F4EFFB] border-[#7852B2] text-[#1E1B24]'
+                          : 'bg-white border-[#E7DCF5] text-[#5A506B]'
+                      }`}
+                    >
+                      <Banknote className="w-4 h-4 text-[#7852B2] shrink-0" />
+                      <span>Contra entrega</span>
+                    </button>
                   )}
                 </div>
               )}
 
-              {paymentMethod === 'card' && (
+              {enabledMethods.includes('mercadopago') &&
+                paymentMethod === 'mercadopago' && (
+                  <div className="p-4 bg-[#F4FAFE] border border-[#CBE6F7] rounded-xl space-y-1.5 text-xs">
+                    {mpStatus?.connected ? (
+                      <>
+                        <p className="font-semibold text-[#1E1B24]">
+                          Cobro automatizado conectado (
+                          {mpStatus.nickname || 'Mercado Pago'})
+                        </p>
+                        <p className="text-[#5A506B] leading-relaxed">
+                          Al confirmar, te abrimos Checkout Pro de Mercado Pago para abonar con saldo en cuenta, tarjeta en cuotas o débito de forma automática.
+                        </p>
+                      </>
+                    ) : (
+                      <>
+                        <p className="font-semibold text-[#9A5B13]">
+                          Mercado Pago pendiente de vinculación por la tienda
+                        </p>
+                        <p className="text-[#5A506B] leading-relaxed">
+                          El administrador todavía no conectó la cuenta por OAuth. Podés elegir otro método habilitado para finalizar tu compra ahora.
+                        </p>
+                      </>
+                    )}
+                  </div>
+                )}
+
+              {enabledMethods.includes('card') && paymentMethod === 'card' && (
                 <div className="p-4 bg-[#FCFAFE] border border-[#E7DCF5] rounded-xl space-y-3">
                   <div>
                     <label className="block text-xs font-medium text-[#1E1B24] mb-1">
@@ -959,52 +1081,145 @@ export function CheckoutModal({
                 </div>
               )}
 
-              {paymentMethod === 'transfer' && (
-                <div className="p-4 bg-[#FCFAFE] border border-[#E7DCF5] rounded-xl space-y-3">
-                  <div className="flex items-center justify-between gap-3">
-                    <div>
+              {enabledMethods.includes('transfer') &&
+                paymentMethod === 'transfer' && (
+                  <div className="p-4 bg-[#FCFAFE] border border-[#E7DCF5] rounded-xl space-y-3.5">
+                    {bankTransferHolder && (
                       <p className="text-xs text-[#5A506B]">
-                        Alias bancario / Billetera
+                        Titular:{' '}
+                        <strong className="text-[#1E1B24]">
+                          {bankTransferHolder}
+                        </strong>
                       </p>
-                      <p className="text-sm font-mono font-semibold text-[#1E1B24]">
-                        SKARLATA.DYA.COSTURA
+                    )}
+
+                    <div className="flex items-center justify-between gap-3">
+                      <div className="min-w-0">
+                        <p className="text-xs text-[#5A506B]">
+                          Alias bancario / Billetera
+                        </p>
+                        <p className="text-sm font-mono font-semibold text-[#1E1B24] truncate">
+                          {bankTransferAlias || 'SKARLATA.DYA.COSTURA'}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          handleCopyText(
+                            bankTransferAlias || 'SKARLATA.DYA.COSTURA',
+                            'alias'
+                          )
+                        }
+                        className="inline-flex items-center gap-1.5 px-3 py-2 min-h-[38px] bg-white border border-[#E7DCF5] rounded-xl text-xs font-medium text-[#1E1B24] shrink-0 cursor-pointer"
+                      >
+                        {copiedField === 'alias' ? (
+                          <>
+                            <Check className="w-3.5 h-3.5 text-[#2E7D6B]" />
+                            <span>Copiado</span>
+                          </>
+                        ) : (
+                          <>
+                            <Copy className="w-3.5 h-3.5 text-[#7852B2]" />
+                            <span>Copiar alias</span>
+                          </>
+                        )}
+                      </button>
+                    </div>
+
+                    {bankTransferCbu && (
+                      <div className="flex items-center justify-between gap-3 pt-2 border-t border-[#EAE1F4]">
+                        <div className="min-w-0">
+                          <p className="text-xs text-[#5A506B]">CBU / CVU</p>
+                          <p className="text-xs sm:text-sm font-mono font-semibold text-[#1E1B24] break-all">
+                            {bankTransferCbu}
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => handleCopyText(bankTransferCbu, 'cbu')}
+                          className="inline-flex items-center gap-1.5 px-3 py-2 min-h-[38px] bg-white border border-[#E7DCF5] rounded-xl text-xs font-medium text-[#1E1B24] shrink-0 cursor-pointer"
+                        >
+                          {copiedField === 'cbu' ? (
+                            <>
+                              <Check className="w-3.5 h-3.5 text-[#2E7D6B]" />
+                              <span>Copiado</span>
+                            </>
+                          ) : (
+                            <>
+                              <Copy className="w-3.5 h-3.5 text-[#7852B2]" />
+                              <span>Copiar CBU</span>
+                            </>
+                          )}
+                        </button>
+                      </div>
+                    )}
+
+                    <div>
+                      <label className="block text-xs font-medium text-[#1E1B24] mb-1">
+                        Número de operación o referencia
+                      </label>
+                      <input
+                        type="text"
+                        maxLength={64}
+                        value={transferRef}
+                        onChange={(e) => setTransferRef(e.target.value)}
+                        placeholder="Ej: OP-948271"
+                        className="w-full px-3.5 py-2.5 min-h-[42px] bg-white border border-[#E7DCF5] rounded-xl text-sm font-mono text-[#1E1B24] focus:outline-none focus:border-[#7852B2]"
+                      />
+                    </div>
+
+                    <div className="space-y-2">
+                      <label className="block text-xs font-medium text-[#1E1B24]">
+                        Adjuntar comprobante de transferencia (foto o captura)
+                      </label>
+                      <div className="flex flex-wrap items-center gap-3">
+                        <label className="inline-flex items-center gap-2 px-4 py-2.5 min-h-[40px] bg-white hover:bg-[#F4EFFB] border border-[#E7DCF5] rounded-xl text-xs font-medium text-[#1E1B24] cursor-pointer">
+                          <Upload className="w-3.5 h-3.5 text-[#7852B2]" />
+                          <span>
+                            {uploadingReceipt
+                              ? 'Cargando comprobante...'
+                              : transferReceiptUrl
+                                ? 'Cambiar comprobante'
+                                : 'Subir comprobante'}
+                          </span>
+                          <input
+                            type="file"
+                            accept="image/*"
+                            onChange={handleTransferReceiptUpload}
+                            disabled={uploadingReceipt}
+                            className="sr-only"
+                          />
+                        </label>
+
+                        {transferReceiptUrl && (
+                          <div className="flex items-center gap-2 bg-white border border-[#E7DCF5] rounded-xl p-1.5 pr-2.5">
+                            <img
+                              src={transferReceiptUrl}
+                              alt="Vista previa del comprobante"
+                              className="w-10 h-10 rounded-lg object-cover border border-[#E7DCF5]"
+                            />
+                            <span className="text-[11px] font-medium text-[#2E7D6B]">
+                              Comprobante adjunto
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => setTransferReceiptUrl('')}
+                              aria-label="Quitar comprobante"
+                              className="p-1 text-[#9E2A4D] hover:bg-[#FDF1F4] rounded-lg cursor-pointer"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                      <p className="text-[11px] text-[#5A506B]">
+                        Al enviar el comprobante, el administrador confirmará el pago recibido para habilitar el envío.
                       </p>
                     </div>
-                    <button
-                      type="button"
-                      onClick={handleCopyAlias}
-                      className="inline-flex items-center gap-1.5 px-3 py-2 min-h-[38px] bg-white border border-[#E7DCF5] rounded-xl text-xs font-medium text-[#1E1B24] cursor-pointer"
-                    >
-                      {copiedAlias ? (
-                        <>
-                          <Check className="w-3.5 h-3.5 text-[#2E7D6B]" />
-                          <span>Copiado</span>
-                        </>
-                      ) : (
-                        <>
-                          <Copy className="w-3.5 h-3.5 text-[#7852B2]" />
-                          <span>Copiar alias</span>
-                        </>
-                      )}
-                    </button>
                   </div>
-                  <div>
-                    <label className="block text-xs font-medium text-[#1E1B24] mb-1">
-                      Número de operación o comprobante
-                    </label>
-                    <input
-                      type="text"
-                      maxLength={64}
-                      value={transferRef}
-                      onChange={(e) => setTransferRef(e.target.value)}
-                      placeholder="Ej: OP-948271"
-                      className="w-full px-3.5 py-2.5 min-h-[42px] bg-white border border-[#E7DCF5] rounded-xl text-sm font-mono text-[#1E1B24] focus:outline-none focus:border-[#7852B2]"
-                    />
-                  </div>
-                </div>
-              )}
+                )}
 
-              {paymentMethod === 'cod' && (
+              {enabledMethods.includes('cod') && paymentMethod === 'cod' && (
                 <div className="p-4 bg-[#FCFAFE] border border-[#E7DCF5] rounded-xl text-xs text-[#5A506B] leading-relaxed">
                   Abonás en efectivo o transferencia al recibir tu paquete. Confirmaremos el horario de entrega por WhatsApp.
                 </div>
@@ -1036,7 +1251,7 @@ export function CheckoutModal({
 
               <button
                 type="submit"
-                disabled={submitting}
+                disabled={submitting || enabledMethods.length === 0}
                 className="px-6 py-3.5 min-h-[48px] bg-[var(--sk-primary)] hover:bg-[var(--sk-primary-hover)] disabled:bg-[#B8A4CF] text-white text-sm font-medium rounded-xl transition-colors whitespace-nowrap shrink-0 cursor-pointer"
               >
                 {submitting
@@ -1044,7 +1259,7 @@ export function CheckoutModal({
                   : user
                     ? paymentMethod === 'mercadopago'
                       ? 'Pagar con Mercado Pago'
-                      : 'Confirmar y pagar'
+                      : 'Confirmar y enviar pedido'
                     : 'Continuar con Google y confirmar'}
               </button>
             </div>

@@ -8,7 +8,7 @@ export type OrderStatus =
   | 'cancelado';
 
 export type PaymentMethod = 'card' | 'transfer' | 'cod' | 'mercadopago';
-export type PaymentStatus = 'paid' | 'pending';
+export type PaymentStatus = 'paid' | 'pending' | 'refunded';
 
 export type AdminRole = 'superadmin' | 'admin';
 export type UserRole = 'superadmin' | 'admin' | 'customer';
@@ -96,6 +96,8 @@ export interface SiteTexts {
   footerNote: string;
 }
 
+export type EnabledPaymentMethods = Record<PaymentMethod, boolean>;
+
 export interface SiteConfig {
   brandName: string;
   displayFont: DisplayFontOption;
@@ -107,6 +109,15 @@ export interface SiteConfig {
   categories: string[];
   shippingCost: number;
   freeShippingThreshold: number;
+  enabledPaymentMethods: EnabledPaymentMethods;
+  bankTransferAlias: string;
+  bankTransferCbu: string;
+  bankTransferHolder: string;
+  workshopMembershipEnabled: boolean;
+  workshopMembershipTitle: string;
+  workshopMembershipDescription: string;
+  workshopMembershipPrice: number;
+  workshopMembershipDays: number;
   mpConnected?: boolean;
   mpNickname?: string;
   mpSellerId?: string;
@@ -199,6 +210,13 @@ export interface Order {
   paymentStatus: PaymentStatus;
   paymentLast4: string;
   paymentReference: string;
+  transferReceiptUrl?: string;
+  mpPaymentId?: string;
+  mpReceiptUrl?: string;
+  mpPaymentMethodType?: string;
+  refundId?: string;
+  refundStatus?: string;
+  refundedAt?: unknown;
   status: OrderStatus;
   createdAt?: unknown;
   updatedAt?: unknown;
@@ -229,11 +247,117 @@ export interface MercadoPagoStatus {
   expiresAt?: number;
 }
 
+export interface MercadoPagoPaymentDetail {
+  found: boolean;
+  approved?: boolean;
+  status?: string;
+  statusDetail?: string;
+  paymentId?: string;
+  receiptUrl?: string;
+  paymentMethodType?: string;
+  last4?: string;
+  transactionAmount?: number;
+  dateApproved?: string;
+  payerEmail?: string;
+  refunds?: {
+    id?: number | string;
+    status?: string;
+    amount?: number;
+    date_created?: string;
+  }[];
+}
+
+export type WorkshopLevel = 'Inicial' | 'Intermedio' | 'Avanzado';
+
+export interface Workshop {
+  id: string;
+  title: string;
+  subtitle: string;
+  description: string;
+  level: WorkshopLevel;
+  durationLabel: string;
+  materialsNote: string;
+  thumbnailUrl: string;
+  price: number;
+  includedInMembership: boolean;
+  active: boolean;
+  displayOrder: number;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface WorkshopSecret {
+  workshopId: string;
+  youtubeVideoId: string;
+  youtubeUrl: string;
+  updatedBy?: string;
+  updatedAt?: unknown;
+}
+
+export type WorkshopOrderKind = 'single' | 'membership';
+export type WorkshopOrderStatus = 'pendiente' | 'habilitado' | 'cancelado';
+
+export interface WorkshopOrder {
+  id: string;
+  orderNumber: string;
+  userId: string;
+  customerName: string;
+  customerEmail: string;
+  kind: WorkshopOrderKind;
+  workshopId: string;
+  workshopTitle: string;
+  amount: number;
+  paymentMethod: 'mercadopago' | 'transfer';
+  paymentStatus: PaymentStatus;
+  paymentReference: string;
+  transferReceiptUrl?: string;
+  mpPaymentId?: string;
+  mpReceiptUrl?: string;
+  mpPaymentMethodType?: string;
+  refundId?: string;
+  refundStatus?: string;
+  refundedAt?: unknown;
+  status: WorkshopOrderStatus;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface WorkshopEnrollment {
+  id: string;
+  userId: string;
+  userEmail: string;
+  userName: string;
+  workshopId: string;
+  workshopTitle: string;
+  workshopOrderId: string;
+  source: 'mercadopago' | 'transfer' | 'admin';
+  mpPaymentId?: string;
+  status: 'active' | 'revoked';
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface WorkshopMembership {
+  id: string;
+  userId: string;
+  userEmail: string;
+  userName: string;
+  workshopOrderId: string;
+  source: 'mercadopago' | 'transfer' | 'admin';
+  mpPaymentId?: string;
+  status: 'active' | 'revoked';
+  durationDays: number;
+  expiresAt?: unknown;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
 export type AppView = 'store' | 'orders' | 'admin';
 export type AdminTab =
   | 'analytics'
   | 'products'
   | 'orders'
+  | 'workshops'
   | 'customers'
   | 'site'
   | 'team';
