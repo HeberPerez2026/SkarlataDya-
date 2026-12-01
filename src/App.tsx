@@ -7,6 +7,7 @@ import { CSSProperties, useEffect, useMemo, useRef, useState } from 'react';
 import { onAuthStateChanged, User } from 'firebase/auth';
 import {
   collection,
+  deleteDoc,
   doc,
   onSnapshot,
   query,
@@ -37,6 +38,7 @@ import {
   AdminTab,
   AppView,
   CartItem,
+  MercadoPagoStatus,
   Product,
   SiteConfig,
   SiteMediaConfig,
@@ -44,6 +46,11 @@ import {
   UserRole,
 } from './types';
 import { parseAndBuildSocialReelEmbed } from './utils/socialReels';
+import {
+  trackAddToCartEvent,
+  trackProductViewOncePerSession,
+  trackStorePageViewOnce,
+} from './utils/analytics';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { Navbar } from './components/Navbar';
 import { HeroSection } from './components/HeroSection';
@@ -87,6 +94,11 @@ function StorefrontApp() {
   const [savingConfig, setSavingConfig] = useState(false);
   const [saveFeedback, setSaveFeedback] = useState('');
 
+  // Shared Mercado Pago OAuth state (editable by regular Admins only; read-only for Superadmin)
+  const [mpStatus, setMpStatus] = useState<MercadoPagoStatus | null>(null);
+  const [mpLoading, setMpLoading] = useState(false);
+  const [mpFeedback, setMpFeedback] = useState('');
+
   const [selectedProduct, setSelectedProduct] = useState<Product | null>(null);
   const [editingProductModal, setEditingProductModal] = useState<{
     open: boolean;
@@ -110,6 +122,10 @@ function StorefrontApp() {
 
   const canEdit = userRole === 'admin' || userRole === 'superadmin';
   const prevAuthUidRef = useRef<string | null>(null);
+  const publishedConfigRef = useRef<SiteConfig>(publishedConfig);
+  useEffect(() => {
+    publishedConfigRef.current = publishedConfig;
+  }, [publishedConfig]);
 
   // Persist cart locally
   useEffect(() => {
@@ -135,6 +151,8 @@ function StorefrontApp() {
         setIsCheckoutOpen(false);
         setOrderLookupState({ open: false, initialCode: '' });
         setSaveFeedback('');
+        setMpStatus(null);
+        setMpFeedback('');
         if (prevUid !== null && nextUid !== null) {
           setCart([]);
         }
@@ -152,6 +170,173 @@ function StorefrontApp() {
     });
     return () => unsubAuth();
   }, []);
+
+  // Track unique storefront visitor sessions (customers & unauthenticated guests)
+  useEffect(() => {
+    if (!roleReady || userRole !== 'customer' || activeView !== 'store') return;
+    trackStorePageViewOnce();
+  }, [roleReady, userRole, activeView]);
+
+  const refreshMpStatus = async () => {
+    try {
+      const headers: Record<string, string> = {};
+      if (user) {
+        const idToken = await user.getIdToken();
+        headers.Authorization = `Bearer ${idToken}`;
+      }
+      const resp = await fetch('/api/mercadopago/status', { headers });
+      if (resp.ok) {
+        const data = (await resp.json()) as MercadoPagoStatus;
+        setMpStatus(data);
+      }
+    } catch {
+      // Ignore transient network errors
+    }
+  };
+
+  useEffect(() => {
+    if (!canEdit) return;
+    refreshMpStatus();
+
+    const onMessage = async (ev: MessageEvent) => {
+      if (ev.data?.type === 'MP_OAUTH_SUCCESS') {
+        if (userRole !== 'admin') {
+          setMpFeedback(
+            'La cuenta Superadmin no puede modificar la cuenta de cobro de los administradores.'
+          );
+          return;
+        }
+        const sellerId = String(ev.data.sellerId || '').slice(0, 60);
+        const nickname = String(ev.data.nickname || 'Mercado Pago').slice(0, 120);
+        const expiresAt = Number(ev.data.expiresAt) || Date.now() + 86400000;
+        const sealedToken =
+          typeof ev.data.sealedToken === 'string' ? ev.data.sealedToken : '';
+
+        if (user && sealedToken) {
+          try {
+            await setDoc(doc(db, 'integrations', 'mercadopago'), {
+              sellerId,
+              nickname,
+              expiresAt,
+              sealedToken,
+              updatedBy: user.uid,
+              updatedAt: serverTimestamp(),
+            });
+            await setDoc(
+              doc(db, 'site_config', 'main'),
+              {
+                ...publishedConfigRef.current,
+                mpConnected: true,
+                mpNickname: nickname,
+                mpSellerId: sellerId,
+                updatedBy: user.uid,
+                updatedAt: serverTimestamp(),
+              },
+              { merge: true }
+            );
+          } catch (err) {
+            handleFirestoreError(
+              err,
+              OperationType.WRITE,
+              'integrations/mercadopago'
+            );
+          }
+        }
+
+        setMpFeedback(`Cuenta conectada: ${nickname || sellerId || 'Mercado Pago'}`);
+        refreshMpStatus();
+      } else if (ev.data?.type === 'MP_OAUTH_ERROR') {
+        setMpFeedback(ev.data.error || 'No se pudo completar la autorización.');
+      }
+    };
+
+    window.addEventListener('message', onMessage);
+    return () => window.removeEventListener('message', onMessage);
+  }, [canEdit, user, userRole]);
+
+  const handleConnectMercadoPago = async () => {
+    if (!user) return;
+    if (userRole !== 'admin') {
+      setMpFeedback(
+        'La cuenta Superadmin no puede modificar ni vincular datos de cobro de los administradores.'
+      );
+      return;
+    }
+    setMpLoading(true);
+    setMpFeedback('');
+    try {
+      const idToken = await user.getIdToken();
+      const resp = await fetch('/api/mercadopago/oauth/url', {
+        headers: { Authorization: `Bearer ${idToken}` },
+      });
+      const data = (await resp.json()) as { url?: string; error?: string };
+      if (!resp.ok || !data.url) {
+        setMpFeedback(
+          data.error ||
+            'Configurá MERCADOPAGO_CLIENT_ID y MERCADOPAGO_CLIENT_SECRET y redeployá.'
+        );
+        return;
+      }
+      const popup = window.open(
+        data.url,
+        'mp_oauth',
+        'width=600,height=720'
+      );
+      if (!popup) {
+        setMpFeedback(
+          'Tu navegador bloqueó la ventana emergente. Habilitá las ventanas emergentes para conectar Mercado Pago.'
+        );
+      }
+    } catch {
+      setMpFeedback('Error al iniciar conexión OAuth con Mercado Pago.');
+    } finally {
+      setMpLoading(false);
+    }
+  };
+
+  const handleDisconnectMercadoPago = async () => {
+    if (!user) return;
+    if (userRole !== 'admin') {
+      setMpFeedback(
+        'La cuenta Superadmin no puede desvincular ni modificar la cuenta Mercado Pago de los administradores.'
+      );
+      return;
+    }
+    setMpLoading(true);
+    setMpFeedback('');
+    try {
+      const idToken = await user.getIdToken();
+      const resp = await fetch('/api/mercadopago/oauth/disconnect', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${idToken}` },
+      });
+      try {
+        await deleteDoc(doc(db, 'integrations', 'mercadopago'));
+        await setDoc(
+          doc(db, 'site_config', 'main'),
+          {
+            ...publishedConfigRef.current,
+            mpConnected: false,
+            mpNickname: '',
+            mpSellerId: '',
+            updatedBy: user.uid,
+            updatedAt: serverTimestamp(),
+          },
+          { merge: true }
+        );
+      } catch {
+        // Ignore if doc did not exist yet
+      }
+      if (resp.ok) {
+        setMpFeedback('Cuenta de Mercado Pago desvinculada.');
+        await refreshMpStatus();
+      }
+    } catch {
+      setMpFeedback('No se pudo desvincular la cuenta.');
+    } finally {
+      setMpLoading(false);
+    }
+  };
 
   // Keep draftConfig synchronized with publishedConfig whenever not actively editing
   useEffect(() => {
@@ -288,6 +473,26 @@ function StorefrontApp() {
     const cleanBrand =
       draftConfig.brandName.trim().slice(0, 80) || 'Skarlata DyA';
 
+    const preserveAdminBilling = userRole === 'superadmin';
+    const safePaymentMethods = preserveAdminBilling
+      ? publishedConfig.enabledPaymentMethods
+      : {
+          mercadopago: Boolean(draftConfig.enabledPaymentMethods?.mercadopago),
+          card: Boolean(draftConfig.enabledPaymentMethods?.card),
+          transfer: Boolean(draftConfig.enabledPaymentMethods?.transfer),
+          cod: Boolean(draftConfig.enabledPaymentMethods?.cod),
+        };
+    const safeAlias = preserveAdminBilling
+      ? publishedConfig.bankTransferAlias
+      : draftConfig.bankTransferAlias.trim().slice(0, 80) ||
+        'SKARLATA.DYA.COSTURA';
+    const safeCbu = preserveAdminBilling
+      ? publishedConfig.bankTransferCbu
+      : draftConfig.bankTransferCbu.trim().slice(0, 40);
+    const safeHolder = preserveAdminBilling
+      ? publishedConfig.bankTransferHolder
+      : draftConfig.bankTransferHolder.trim().slice(0, 100);
+
     const payload = {
       brandName: cleanBrand,
       displayFont: draftConfig.displayFont,
@@ -308,17 +513,10 @@ function StorefrontApp() {
         0,
         Number(draftConfig.freeShippingThreshold) || 0
       ),
-      enabledPaymentMethods: {
-        mercadopago: Boolean(draftConfig.enabledPaymentMethods?.mercadopago),
-        card: Boolean(draftConfig.enabledPaymentMethods?.card),
-        transfer: Boolean(draftConfig.enabledPaymentMethods?.transfer),
-        cod: Boolean(draftConfig.enabledPaymentMethods?.cod),
-      },
-      bankTransferAlias:
-        draftConfig.bankTransferAlias.trim().slice(0, 80) ||
-        'SKARLATA.DYA.COSTURA',
-      bankTransferCbu: draftConfig.bankTransferCbu.trim().slice(0, 40),
-      bankTransferHolder: draftConfig.bankTransferHolder.trim().slice(0, 100),
+      enabledPaymentMethods: safePaymentMethods,
+      bankTransferAlias: safeAlias,
+      bankTransferCbu: safeCbu,
+      bankTransferHolder: safeHolder,
       workshopMembershipEnabled: Boolean(draftConfig.workshopMembershipEnabled),
       workshopMembershipTitle:
         draftConfig.workshopMembershipTitle.trim().slice(0, 100) ||
@@ -367,6 +565,23 @@ function StorefrontApp() {
     } finally {
       setSavingConfig(false);
     }
+  };
+
+  const handleResetDraftToDefaults = () => {
+    if (userRole === 'superadmin') {
+      setDraftConfig({
+        ...DEFAULT_SITE_CONFIG,
+        enabledPaymentMethods: publishedConfig.enabledPaymentMethods,
+        bankTransferAlias: publishedConfig.bankTransferAlias,
+        bankTransferCbu: publishedConfig.bankTransferCbu,
+        bankTransferHolder: publishedConfig.bankTransferHolder,
+        mpConnected: publishedConfig.mpConnected,
+        mpNickname: publishedConfig.mpNickname,
+        mpSellerId: publishedConfig.mpSellerId,
+      });
+      return;
+    }
+    setDraftConfig(DEFAULT_SITE_CONFIG);
   };
 
   const handleToggleEditMode = async () => {
@@ -504,6 +719,9 @@ function StorefrontApp() {
     customNote: string;
     quantity: number;
   }) => {
+    if (userRole === 'customer') {
+      trackAddToCartEvent(product);
+    }
     const cartKey = `${product.id}__${selectedColor}__${customText}__${customNote}`;
     setCart((prev) => {
       const existingIndex = prev.findIndex((i) => i.cartKey === cartKey);
@@ -605,6 +823,9 @@ function StorefrontApp() {
                   products.find((p) => p.customizable && p.stock > 0) ||
                   products[0];
                 if (firstCustomizable) {
+                  if (userRole === 'customer') {
+                    trackProductViewOncePerSession(firstCustomizable);
+                  }
                   setSelectedProduct(firstCustomizable);
                 } else {
                   handleNavigate('store', 'catalogo');
@@ -629,7 +850,12 @@ function StorefrontApp() {
                 setEditingProductModal({ open: true, product: null })
               }
               onQuickStockDelta={handleQuickStockDelta}
-              onSelectProduct={(prod) => setSelectedProduct(prod)}
+              onSelectProduct={(prod) => {
+                if (userRole === 'customer') {
+                  trackProductViewOncePerSession(prod);
+                }
+                setSelectedProduct(prod);
+              }}
               onQuickAdd={handleQuickAdd}
             />
 
@@ -668,7 +894,7 @@ function StorefrontApp() {
             draftConfig={draftConfig}
             onChangeDraft={setDraftConfig}
             onSaveSiteConfig={handleSaveSiteConfig}
-            onResetSiteConfig={() => setDraftConfig(DEFAULT_SITE_CONFIG)}
+            onResetSiteConfig={handleResetDraftToDefaults}
             savingSiteConfig={savingConfig}
             isSiteDirty={isSiteDirty}
             siteSaveFeedback={saveFeedback}
@@ -683,6 +909,12 @@ function StorefrontApp() {
             }
             onGoToStore={() => handleNavigate('store')}
             requestedTab={requestedAdminTab}
+            mpStatus={mpStatus}
+            mpLoading={mpLoading}
+            mpFeedback={mpFeedback}
+            onConnectMercadoPago={handleConnectMercadoPago}
+            onDisconnectMercadoPago={handleDisconnectMercadoPago}
+            onRefreshMpStatus={refreshMpStatus}
           />
         )}
       </main>
@@ -751,10 +983,16 @@ function StorefrontApp() {
           onSave={handleSaveSiteConfig}
           onFinishToReadyMode={handleToggleEditMode}
           onDiscardDraft={() => setDraftConfig(publishedConfig)}
-          onResetDefaults={() => setDraftConfig(DEFAULT_SITE_CONFIG)}
+          onResetDefaults={handleResetDraftToDefaults}
           saving={savingConfig}
           isDirty={isSiteDirty}
           saveFeedback={saveFeedback}
+          userRole={userRole}
+          mpStatus={mpStatus}
+          mpLoading={mpLoading}
+          mpFeedback={mpFeedback}
+          onConnectMercadoPago={handleConnectMercadoPago}
+          onDisconnectMercadoPago={handleDisconnectMercadoPago}
         />
       )}
 

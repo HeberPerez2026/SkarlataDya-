@@ -225,6 +225,33 @@ async function isUserAdminInFirestore(
   return fsDoc.fields?.active?.booleanValue === true;
 }
 
+async function isRegularAdminOnlyInFirestore(
+  authHeader: string,
+  user: VerifiedFirebaseUser
+): Promise<boolean> {
+  if (user.email === BOOTSTRAPPED_SUPERADMIN_EMAIL) {
+    return false;
+  }
+  const token = authHeader.slice(7).trim();
+  const fsUrl = `https://firestore.googleapis.com/v1/projects/${firebaseConfig.projectId}/databases/${firebaseConfig.firestoreDatabaseId}/documents/admins/${encodeURIComponent(user.uid)}`;
+  const fsResp = await fetch(fsUrl, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  if (!fsResp.ok) {
+    return false;
+  }
+  const fsDoc = (await fsResp.json()) as {
+    fields?: {
+      active?: { booleanValue?: boolean };
+      role?: { stringValue?: string };
+    };
+  };
+  return (
+    fsDoc.fields?.active?.booleanValue === true &&
+    fsDoc.fields?.role?.stringValue === 'admin'
+  );
+}
+
 interface FirestoreOrderSnapshot {
   id: string;
   userId: string;
@@ -424,6 +451,33 @@ async function requireAdmin(
     const ok = await isUserAdminInFirestore(authHeader!, user);
     if (!ok) {
       res.status(403).json({ error: 'Se requiere rol de administrador activo' });
+      return;
+    }
+
+    next();
+  } catch (err) {
+    res.status(401).json({
+      error: err instanceof Error ? err.message : 'No autorizado',
+    });
+  }
+}
+
+async function requireRegularAdminOnly(
+  req: AuthedRequest,
+  res: Response,
+  next: NextFunction
+): Promise<void> {
+  try {
+    const authHeader = req.headers.authorization;
+    const user = await verifyFirebaseBearerToken(authHeader);
+    req.firebaseUser = user;
+
+    const ok = await isRegularAdminOnlyInFirestore(authHeader!, user);
+    if (!ok) {
+      res.status(403).json({
+        error:
+          'La cuenta Superadmin no puede modificar ni vincular datos de cobro ni Mercado Pago de los administradores.',
+      });
       return;
     }
 
@@ -782,10 +836,10 @@ export function createMpRouter(): Router {
     });
   });
 
-  // Admin-only: Generate Mercado Pago OAuth Authorization URL
+  // Regular Admin only: Generate Mercado Pago OAuth Authorization URL
   router.get(
     '/api/mercadopago/oauth/url',
-    requireAdmin,
+    requireRegularAdminOnly,
     (req: AuthedRequest, res: Response) => {
       const creds = getMpCredentials();
       const callbackUrl = getCallbackUrl(req);
@@ -960,10 +1014,10 @@ export function createMpRouter(): Router {
     }
   );
 
-  // Admin-only: Disconnect Mercado Pago OAuth Seller
+  // Regular Admin only: Disconnect Mercado Pago OAuth Seller
   router.post(
     '/api/mercadopago/oauth/disconnect',
-    requireAdmin,
+    requireRegularAdminOnly,
     (_req: AuthedRequest, res: Response) => {
       memorySeller = null;
       verifiedPaymentsByOrderId.clear();

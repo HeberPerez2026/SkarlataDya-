@@ -404,6 +404,20 @@ export interface WorkshopMembership {
   updatedAt?: unknown;
 }
 
+export type AnalyticsEventType = 'page_view' | 'product_view' | 'add_to_cart';
+
+export interface AnalyticsEvent {
+  id: string;
+  sessionId: string;
+  eventType: AnalyticsEventType;
+  productId: string;
+  productName: string;
+  category: string;
+  hourOfDay: number;
+  dayOfWeek: number;
+  createdAt?: unknown;
+}
+
 export type AppView = 'store' | 'orders' | 'admin';
 export type AdminTab =
   | 'analytics'

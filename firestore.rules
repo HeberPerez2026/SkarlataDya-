@@ -39,6 +39,14 @@ service cloud.firestore {
       );
     }
 
+    function isRegularAdminOnly() {
+      return isVerifiedUser() &&
+        !isBootstrappedSuperAdmin() &&
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/admins/$(request.auth.uid)).data.role == 'admin' &&
+        get(/databases/$(database)/documents/admins/$(request.auth.uid)).data.active == true;
+    }
+
     function isAdmin() {
       return isBootstrappedSuperAdmin() || (
         isVerifiedUser() &&
@@ -87,6 +95,16 @@ service cloud.firestore {
     function isWorkshopInMembership(workshopId) {
       return exists(/databases/$(database)/documents/workshops/$(workshopId)) &&
         get(/databases/$(database)/documents/workshops/$(workshopId)).data.includedInMembership == true;
+    }
+
+    function isPaymentFieldsUnchanged() {
+      return (!('enabledPaymentMethods' in existing()) || incoming().enabledPaymentMethods == existing().enabledPaymentMethods) &&
+        (!('bankTransferAlias' in existing()) || incoming().bankTransferAlias == existing().bankTransferAlias) &&
+        (!('bankTransferCbu' in existing()) || incoming().bankTransferCbu == existing().bankTransferCbu) &&
+        (!('bankTransferHolder' in existing()) || incoming().bankTransferHolder == existing().bankTransferHolder) &&
+        (!('mpConnected' in existing()) || incoming().mpConnected == existing().mpConnected) &&
+        (!('mpNickname' in existing()) || incoming().mpNickname == existing().mpNickname) &&
+        (!('mpSellerId' in existing()) || incoming().mpSellerId == existing().mpSellerId);
     }
 
     // ------------------------------------------------------------------
@@ -469,6 +487,28 @@ service cloud.firestore {
         data.updatedAt is timestamp;
     }
 
+    function isValidAnalyticsEvent(data) {
+      return data.keys().hasAll([
+          'sessionId', 'eventType', 'productId', 'productName',
+          'category', 'hourOfDay', 'dayOfWeek', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'sessionId', 'eventType', 'productId', 'productName',
+          'category', 'hourOfDay', 'dayOfWeek', 'createdAt'
+        ]) &&
+        data.sessionId is string &&
+        data.sessionId.size() >= 6 &&
+        data.sessionId.size() <= 64 &&
+        data.sessionId.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.eventType in ['page_view', 'product_view', 'add_to_cart'] &&
+        data.productId is string && data.productId.size() <= 128 &&
+        data.productName is string && data.productName.size() <= 120 &&
+        data.category is string && data.category.size() <= 40 &&
+        data.hourOfDay is int && data.hourOfDay >= 0 && data.hourOfDay <= 23 &&
+        data.dayOfWeek is int && data.dayOfWeek >= 0 && data.dayOfWeek <= 6 &&
+        data.createdAt is timestamp;
+    }
+
     // ------------------------------------------------------------------
     // Collection Rules
     // ------------------------------------------------------------------
@@ -625,7 +665,7 @@ service cloud.firestore {
       allow delete: if isValidOrderCode(trackingId) && isAdmin();
     }
 
-    // Customers CRM (PII Isolated by UID)
+    // Customers CRM (PII Isolated by UID; Superadmin CANNOT delete customers)
     match /customers/{customerId} {
       allow get: if isValidId(customerId) && isVerifiedUser() && (
         customerId == request.auth.uid || isAdmin()
@@ -662,7 +702,7 @@ service cloud.firestore {
           )
         );
 
-      allow delete: if isValidId(customerId) && isAdmin();
+      allow delete: if isValidId(customerId) && isRegularAdminOnly();
     }
 
     // Active Admin & Superadmin Registry
@@ -726,7 +766,7 @@ service cloud.firestore {
       allow delete: if isValidId(inviteId) && isSuperAdmin();
     }
 
-    // Live Storefront Configuration
+    // Live Storefront Configuration (Superadmin CANNOT alter payment/billing settings)
     match /site_config/{configId} {
       allow get: if isValidId(configId) && configId == 'main';
       allow list: if false;
@@ -740,15 +780,19 @@ service cloud.firestore {
 
       allow update: if isValidId(configId) &&
         configId == 'main' &&
-        isAdmin() &&
         isValidSiteConfig(incoming()) &&
         incoming().updatedBy == request.auth.uid &&
-        incoming().updatedAt == request.time;
+        incoming().updatedAt == request.time && (
+          isRegularAdminOnly() || (
+            isSuperAdmin() &&
+            isPaymentFieldsUnchanged()
+          )
+        );
 
       allow delete: if false;
     }
 
-    // Sealed OAuth Integration Credentials (encrypted AES-256-GCM token only, Zero PII)
+    // Sealed OAuth Integration Credentials (Regular Admin ONLY; Superadmin CANNOT modify/delete)
     match /integrations/{integrationId} {
       allow get: if isValidId(integrationId) &&
         integrationId == 'mercadopago';
@@ -756,21 +800,34 @@ service cloud.firestore {
 
       allow create: if isValidId(integrationId) &&
         integrationId == 'mercadopago' &&
-        isAdmin() &&
+        isRegularAdminOnly() &&
         isValidIntegration(incoming()) &&
         incoming().updatedBy == request.auth.uid &&
         incoming().updatedAt == request.time;
 
       allow update: if isValidId(integrationId) &&
         integrationId == 'mercadopago' &&
-        isAdmin() &&
+        isRegularAdminOnly() &&
         isValidIntegration(incoming()) &&
         incoming().updatedBy == request.auth.uid &&
         incoming().updatedAt == request.time;
 
       allow delete: if isValidId(integrationId) &&
         integrationId == 'mercadopago' &&
-        isAdmin();
+        isRegularAdminOnly();
+    }
+
+    // Zero-PII Storefront Funnel & Hourly Analytics Events (Superadmin visibility)
+    match /analytics_events/{eventId} {
+      allow get: if isValidId(eventId) && isSuperAdmin();
+      allow list: if isSuperAdmin();
+
+      allow create: if isValidId(eventId) &&
+        isValidAnalyticsEvent(incoming()) &&
+        incoming().createdAt == request.time;
+
+      allow update: if false;
+      allow delete: if isValidId(eventId) && isSuperAdmin();
     }
 
     // Public Workshop Catalog (NO unlisted YouTube links stored here)

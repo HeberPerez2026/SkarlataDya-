@@ -1071,6 +1071,55 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "AnalyticsEvent": {
+      "title": "AnalyticsEvent",
+      "description": "Zero-PII storefront visitor funnel and hourly activity telemetry.",
+      "type": "object",
+      "properties": {
+        "sessionId": {
+          "type": "string",
+          "minLength": 6,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "eventType": {
+          "type": "string",
+          "enum": ["page_view", "product_view", "add_to_cart"]
+        },
+        "productId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "productName": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "category": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "hourOfDay": {
+          "type": "integer"
+        },
+        "dayOfWeek": {
+          "type": "integer"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "sessionId",
+        "eventType",
+        "productId",
+        "productName",
+        "category",
+        "hourOfDay",
+        "dayOfWeek",
+        "createdAt"
+      ]
     }
   },
   "firestore": {
@@ -1096,7 +1145,7 @@
       "schema": {
         "$ref": "#/entities/Customer"
       },
-      "description": "PII-isolated customer CRM profiles keyed by customer UID; readable/writable only by the owner or admins."
+      "description": "PII-isolated customer CRM profiles keyed by customer UID; readable/writable by owner or admins, deletable only by regular admins."
     },
     "/admins/{adminId}": {
       "schema": {
@@ -1114,13 +1163,13 @@
       "schema": {
         "$ref": "#/entities/SiteConfig"
       },
-      "description": "Publicly readable site theme, texts, media sizes, shipping fees, WhatsApp contact, payment methods, workshop membership config, and categories; writable only by admins and superadmins."
+      "description": "Publicly readable site theme, texts, media sizes, shipping fees, WhatsApp contact, payment methods, workshop membership config, and categories; payment collection settings writable only by regular admins."
     },
     "/integrations/{integrationId}": {
       "schema": {
         "$ref": "#/entities/IntegrationConfig"
       },
-      "description": "AES-256-GCM sealed Mercado Pago OAuth seller tokens; admin-managed and readable by verified users via backend checkout."
+      "description": "AES-256-GCM sealed Mercado Pago OAuth seller tokens; managed exclusively by regular admins."
     },
     "/workshops/{workshopId}": {
       "schema": {
@@ -1151,6 +1200,12 @@
         "$ref": "#/entities/WorkshopMembership"
       },
       "description": "Paid community workshop membership records keyed by {uid}."
+    },
+    "/analytics_events/{eventId}": {
+      "schema": {
+        "$ref": "#/entities/AnalyticsEvent"
+      },
+      "description": "Zero-PII visitor page_view, product_view, and add_to_cart events readable only by superadmins."
     }
   }
 }

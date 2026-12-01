@@ -34,8 +34,6 @@ import {
   ShieldCheck,
   Eye,
   Wallet,
-  Copy,
-  Link2Off,
   ExternalLink,
   Truck,
   Receipt,
@@ -47,6 +45,10 @@ import {
   PlayCircle,
   Clock,
   Upload,
+  ShoppingBag,
+  TrendingUp,
+  UserCheck,
+  Lock,
 } from 'lucide-react';
 import {
   db,
@@ -60,6 +62,7 @@ import {
   AdminRole,
   AdminTab,
   AdminUserRecord,
+  AnalyticsEvent,
   Customer,
   MercadoPagoPaymentDetail,
   MercadoPagoStatus,
@@ -84,6 +87,24 @@ import {
 } from '../utils/orderActions';
 import { AdminWorkshopsTab } from './AdminWorkshopsTab';
 
+function toJsDate(val: unknown): Date | null {
+  if (!val) return null;
+  if (val instanceof Date) return Number.isNaN(val.getTime()) ? null : val;
+  if (typeof (val as { toDate?: () => Date }).toDate === 'function') {
+    const d = (val as { toDate: () => Date }).toDate();
+    return Number.isNaN(d.getTime()) ? null : d;
+  }
+  if (typeof (val as { seconds?: number }).seconds === 'number') {
+    const d = new Date((val as { seconds: number }).seconds * 1000);
+    return Number.isNaN(d.getTime()) ? null : d;
+  }
+  if (typeof val === 'string' || typeof val === 'number') {
+    const d = new Date(val);
+    return Number.isNaN(d.getTime()) ? null : d;
+  }
+  return null;
+}
+
 interface AdminDashboardProps {
   user: User | null;
   authReady: boolean;
@@ -104,6 +125,12 @@ interface AdminDashboardProps {
   onOpenEditProduct: (product: Product) => void;
   onGoToStore: () => void;
   requestedTab?: { tab: AdminTab; nonce: number } | null;
+  mpStatus?: MercadoPagoStatus | null;
+  mpLoading?: boolean;
+  mpFeedback?: string;
+  onConnectMercadoPago?: () => void;
+  onDisconnectMercadoPago?: () => void;
+  onRefreshMpStatus?: () => Promise<void> | void;
 }
 
 const ORDER_STATUS_OPTIONS: { value: OrderStatus; label: string }[] = [
@@ -133,6 +160,12 @@ export function AdminDashboard({
   onOpenEditProduct,
   onGoToStore,
   requestedTab,
+  mpStatus = null,
+  mpLoading = false,
+  mpFeedback = '',
+  onConnectMercadoPago,
+  onDisconnectMercadoPago,
+  onRefreshMpStatus,
 }: AdminDashboardProps) {
   const isAdminAuthorized =
     userRole === 'admin' || userRole === 'superadmin';
@@ -151,6 +184,7 @@ export function AdminDashboard({
   const [customers, setCustomers] = useState<Customer[]>([]);
   const [admins, setAdmins] = useState<AdminUserRecord[]>([]);
   const [adminInvites, setAdminInvites] = useState<AdminInviteRecord[]>([]);
+  const [analyticsEvents, setAnalyticsEvents] = useState<AnalyticsEvent[]>([]);
   const [loadingData, setLoadingData] = useState(true);
 
   // Filters & UI states
@@ -164,12 +198,6 @@ export function AdminDashboard({
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [confirmClearProducts, setConfirmClearProducts] = useState(false);
   const [clearingProducts, setClearingProducts] = useState(false);
-
-  // Mercado Pago OAuth state
-  const [mpStatus, setMpStatus] = useState<MercadoPagoStatus | null>(null);
-  const [mpLoading, setMpLoading] = useState(false);
-  const [mpFeedback, setMpFeedback] = useState('');
-  const [copiedCallback, setCopiedCallback] = useState(false);
 
   // CRM Notes state
   const [editingNoteUid, setEditingNoteUid] = useState<string | null>(null);
@@ -242,8 +270,7 @@ export function AdminDashboard({
       setCustomers([]);
       setAdmins([]);
       setAdminInvites([]);
-      setMpStatus(null);
-      setMpFeedback('');
+      setAnalyticsEvents([]);
       setOrderActionFeedback(null);
       setInviteFeedback('');
       setProductSearch('');
@@ -321,11 +348,12 @@ export function AdminDashboard({
     };
   }, [isAdminAuthorized]);
 
-  // Superadmin-only real-time listeners for admins & invites
+  // Superadmin-only real-time listeners for admins, invites & visitor analytics
   useEffect(() => {
     if (!isSuperAdmin) {
       setAdmins([]);
       setAdminInvites([]);
+      setAnalyticsEvents([]);
       return;
     }
 
@@ -359,154 +387,27 @@ export function AdminDashboard({
       }
     );
 
+    const unsubAnalytics = onSnapshot(
+      query(collection(db, 'analytics_events'), orderBy('createdAt', 'desc')),
+      (snap) => {
+        setAnalyticsEvents(
+          snap.docs.map((d) => ({
+            id: d.id,
+            ...(d.data() as Omit<AnalyticsEvent, 'id'>),
+          }))
+        );
+      },
+      (error) => {
+        handleFirestoreError(error, OperationType.LIST, 'analytics_events');
+      }
+    );
+
     return () => {
       unsubAdmins();
       unsubInvites();
+      unsubAnalytics();
     };
   }, [isSuperAdmin]);
-
-  const refreshMpStatus = async () => {
-    try {
-      const headers: Record<string, string> = {};
-      if (user) {
-        const idToken = await user.getIdToken();
-        headers.Authorization = `Bearer ${idToken}`;
-      }
-      const resp = await fetch('/api/mercadopago/status', { headers });
-      if (resp.ok) {
-        const data = (await resp.json()) as MercadoPagoStatus;
-        setMpStatus(data);
-      }
-    } catch {
-      // Ignore transient network errors
-    }
-  };
-
-  useEffect(() => {
-    if (!isAdminAuthorized) return;
-    refreshMpStatus();
-
-    const onMessage = async (ev: MessageEvent) => {
-      if (ev.data?.type === 'MP_OAUTH_SUCCESS') {
-        const sellerId = String(ev.data.sellerId || '').slice(0, 60);
-        const nickname = String(ev.data.nickname || 'Mercado Pago').slice(0, 120);
-        const expiresAt = Number(ev.data.expiresAt) || Date.now() + 86400000;
-        const sealedToken =
-          typeof ev.data.sealedToken === 'string' ? ev.data.sealedToken : '';
-
-        if (user && sealedToken) {
-          try {
-            await setDoc(doc(db, 'integrations', 'mercadopago'), {
-              sellerId,
-              nickname,
-              expiresAt,
-              sealedToken,
-              updatedBy: user.uid,
-              updatedAt: serverTimestamp(),
-            });
-            await setDoc(
-              doc(db, 'site_config', 'main'),
-              {
-                ...draftConfig,
-                mpConnected: true,
-                mpNickname: nickname,
-                mpSellerId: sellerId,
-                updatedBy: user.uid,
-                updatedAt: serverTimestamp(),
-              },
-              { merge: true }
-            );
-          } catch (err) {
-            handleFirestoreError(
-              err,
-              OperationType.WRITE,
-              'integrations/mercadopago'
-            );
-          }
-        }
-
-        setMpFeedback(`Cuenta conectada: ${nickname || sellerId || 'Mercado Pago'}`);
-        refreshMpStatus();
-      } else if (ev.data?.type === 'MP_OAUTH_ERROR') {
-        setMpFeedback(ev.data.error || 'No se pudo completar la autorización.');
-      }
-    };
-    window.addEventListener('message', onMessage);
-    return () => window.removeEventListener('message', onMessage);
-  }, [isAdminAuthorized, user]);
-
-  const handleConnectMercadoPago = async () => {
-    if (!user) return;
-    setMpLoading(true);
-    setMpFeedback('');
-    try {
-      const idToken = await user.getIdToken();
-      const resp = await fetch('/api/mercadopago/oauth/url', {
-        headers: { Authorization: `Bearer ${idToken}` },
-      });
-      const data = (await resp.json()) as { url?: string; error?: string };
-      if (!resp.ok || !data.url) {
-        setMpFeedback(
-          data.error ||
-            'Configurá MERCADOPAGO_CLIENT_ID y MERCADOPAGO_CLIENT_SECRET y redeployá.'
-        );
-        return;
-      }
-      // Open Mercado Pago authorization URL directly in popup window
-      const popup = window.open(
-        data.url,
-        'mp_oauth',
-        'width=600,height=720'
-      );
-      if (!popup) {
-        setMpFeedback(
-          'Tu navegador bloqueó la ventana emergente. Habilitá las ventanas emergentes para conectar Mercado Pago.'
-        );
-      }
-    } catch {
-      setMpFeedback('Error al iniciar conexión OAuth con Mercado Pago.');
-    } finally {
-      setMpLoading(false);
-    }
-  };
-
-  const handleDisconnectMercadoPago = async () => {
-    if (!user) return;
-    setMpLoading(true);
-    setMpFeedback('');
-    try {
-      const idToken = await user.getIdToken();
-      const resp = await fetch('/api/mercadopago/oauth/disconnect', {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${idToken}` },
-      });
-      try {
-        await deleteDoc(doc(db, 'integrations', 'mercadopago'));
-        await setDoc(
-          doc(db, 'site_config', 'main'),
-          {
-            ...draftConfig,
-            mpConnected: false,
-            mpNickname: '',
-            mpSellerId: '',
-            updatedBy: user.uid,
-            updatedAt: serverTimestamp(),
-          },
-          { merge: true }
-        );
-      } catch {
-        // Ignore if doc did not exist yet
-      }
-      if (resp.ok) {
-        setMpFeedback('Cuenta de Mercado Pago desvinculada.');
-        await refreshMpStatus();
-      }
-    } catch {
-      setMpFeedback('No se pudo desvincular la cuenta.');
-    } finally {
-      setMpLoading(false);
-    }
-  };
 
   const handleClearAllProducts = async () => {
     if (products.length === 0) return;
@@ -525,7 +426,7 @@ export function AdminDashboard({
     }
   };
 
-  // Analytics Computations
+  // Analytics Computations (including Superadmin Funnel, Hourly Activity, Top Viewed/Purchased & Joining Customers)
   const analytics = useMemo(() => {
     const validOrders = orders.filter((o) => o.status !== 'cancelado');
     const totalOrderRevenue = validOrders.reduce((s, o) => s + o.total, 0);
@@ -574,6 +475,172 @@ export function AdminDashboard({
       .sort((a, b) => (b.salesCount || 0) - (a.salesCount || 0))
       .slice(0, 5);
 
+    // Superadmin Storefront Funnel & Hourly Telemetry
+    const visitorSessions = new Set<string>();
+    const cartSessions = new Set<string>();
+    let totalPageViewsCount = 0;
+    let totalCartActionsCount = 0;
+
+    const productLookup = new Map<string, Product>();
+    for (const p of products) {
+      productLookup.set(p.id, p);
+    }
+
+    const viewedMap = new Map<
+      string,
+      {
+        key: string;
+        productId: string;
+        name: string;
+        category: string;
+        imageUrl: string;
+        price: number;
+        views: number;
+      }
+    >();
+
+    const hourlyBuckets = Array.from({ length: 24 }, (_, hour) => ({
+      hour,
+      label: `${String(hour).padStart(2, '0')}h`,
+      views: 0,
+      operations: 0,
+      orders: 0,
+    }));
+
+    for (const ev of analyticsEvents) {
+      if (ev.sessionId) {
+        visitorSessions.add(ev.sessionId);
+      }
+      const evDate = toJsDate(ev.createdAt);
+      const hour =
+        typeof ev.hourOfDay === 'number' && ev.hourOfDay >= 0 && ev.hourOfDay <= 23
+          ? ev.hourOfDay
+          : evDate
+            ? evDate.getHours()
+            : -1;
+
+      if (ev.eventType === 'page_view') {
+        totalPageViewsCount += 1;
+        if (hour >= 0) hourlyBuckets[hour].views += 1;
+      } else if (ev.eventType === 'product_view') {
+        if (hour >= 0) hourlyBuckets[hour].views += 1;
+        const vKey = ev.productId || ev.productName;
+        if (vKey) {
+          const matched = ev.productId ? productLookup.get(ev.productId) : undefined;
+          const prev = viewedMap.get(vKey);
+          viewedMap.set(vKey, {
+            key: vKey,
+            productId: ev.productId,
+            name: matched?.name || ev.productName || 'Producto',
+            category: matched?.category || ev.category || '',
+            imageUrl: matched?.imageUrl || '',
+            price: matched?.price || 0,
+            views: (prev?.views || 0) + 1,
+          });
+        }
+      } else if (ev.eventType === 'add_to_cart') {
+        if (ev.sessionId) cartSessions.add(ev.sessionId);
+        totalCartActionsCount += 1;
+        if (hour >= 0) hourlyBuckets[hour].operations += 1;
+      }
+    }
+
+    const purchasedMap = new Map<
+      string,
+      {
+        key: string;
+        productId: string;
+        name: string;
+        category: string;
+        imageUrl: string;
+        units: number;
+        revenue: number;
+      }
+    >();
+
+    for (const order of validOrders) {
+      const dt = toJsDate(order.createdAt);
+      if (dt) {
+        const h = dt.getHours();
+        if (h >= 0 && h <= 23) {
+          hourlyBuckets[h].operations += 1;
+          hourlyBuckets[h].orders += 1;
+        }
+      }
+      for (const item of order.items || []) {
+        const pKey = item.productId || item.productName;
+        if (!pKey) continue;
+        const matched = item.productId ? productLookup.get(item.productId) : undefined;
+        const prev = purchasedMap.get(pKey);
+        const qty = Number(item.quantity) || 1;
+        const lineRev = (Number(item.unitPrice) || 0) * qty;
+        purchasedMap.set(pKey, {
+          key: pKey,
+          productId: item.productId,
+          name: matched?.name || item.productName,
+          category: matched?.category || '',
+          imageUrl: matched?.imageUrl || item.imageUrl || '',
+          units: (prev?.units || 0) + qty,
+          revenue: (prev?.revenue || 0) + lineRev,
+        });
+      }
+    }
+
+    for (const prod of products) {
+      if ((prod.salesCount || 0) > 0 && !purchasedMap.has(prod.id)) {
+        purchasedMap.set(prod.id, {
+          key: prod.id,
+          productId: prod.id,
+          name: prod.name,
+          category: prod.category,
+          imageUrl: prod.imageUrl,
+          units: prod.salesCount,
+          revenue: prod.price * prod.salesCount,
+        });
+      }
+    }
+
+    const maxHourlyActivity = Math.max(
+      1,
+      ...hourlyBuckets.map((b) => Math.max(b.views, b.operations))
+    );
+
+    const peakViewsBucket = hourlyBuckets.reduce((best, cur) =>
+      cur.views > best.views ? cur : best
+    );
+    const peakOpsBucket = hourlyBuckets.reduce((best, cur) =>
+      cur.operations > best.operations ? cur : best
+    );
+
+    const topViewedProducts = Array.from(viewedMap.values())
+      .sort((a, b) => b.views - a.views)
+      .slice(0, 5);
+
+    const topPurchasedProducts = Array.from(purchasedMap.values())
+      .sort((a, b) => b.units - a.units || b.revenue - a.revenue)
+      .slice(0, 5);
+
+    const uniqueVisitorsCount = visitorSessions.size;
+    const uniqueCartSessionsCount = cartSessions.size;
+    const addToCartRatePct =
+      uniqueVisitorsCount > 0
+        ? Math.min(100, Math.round((uniqueCartSessionsCount / uniqueVisitorsCount) * 100))
+        : 0;
+    const purchaseRatePct =
+      uniqueVisitorsCount > 0
+        ? Math.min(100, Math.round((validOrders.length / uniqueVisitorsCount) * 100))
+        : 0;
+
+    const recentCustomers = [...customers]
+      .sort(
+        (a, b) =>
+          (toJsDate(b.createdAt)?.getTime() || 0) -
+          (toJsDate(a.createdAt)?.getTime() || 0)
+      )
+      .slice(0, 8);
+
+    const guestOrdersCount = validOrders.filter((o) => o.isGuest).length;
+
     return {
       totalOrderRevenue,
       activeOrdersCount,
@@ -584,8 +651,22 @@ export function AdminDashboard({
       paymentBreakdown,
       topProducts,
       validOrdersCount: validOrders.length,
+      uniqueVisitorsCount,
+      totalPageViewsCount,
+      uniqueCartSessionsCount,
+      totalCartActionsCount,
+      addToCartRatePct,
+      purchaseRatePct,
+      hourlyBuckets,
+      maxHourlyActivity,
+      peakViewsBucket: peakViewsBucket.views > 0 ? peakViewsBucket : null,
+      peakOpsBucket: peakOpsBucket.operations > 0 ? peakOpsBucket : null,
+      topViewedProducts,
+      topPurchasedProducts,
+      recentCustomers,
+      guestOrdersCount,
     };
-  }, [orders, products, draftConfig.categories]);
+  }, [orders, products, customers, analyticsEvents, draftConfig.categories]);
 
   // Filtered Lists
   const filteredProducts = useMemo(() => {
@@ -937,7 +1018,7 @@ export function AdminDashboard({
   };
 
   const handleConfirmCustomerDelete = async () => {
-    if (!confirmCustomerDelete) return;
+    if (isSuperAdmin || !confirmCustomerDelete) return;
     const { customer, mode } = confirmCustomerDelete;
     setDeletingCustomer(true);
     try {
@@ -994,18 +1075,18 @@ export function AdminDashboard({
     }
   };
 
-  // Wipe all store data so any new admin account starts 100% empty
+  // Wipe storefront catalog/orders/workshops/analytics so new admin starts clean while preserving customers & admin payment settings
   const clearEntireStoreDatabase = async () => {
     if (!user || !isSuperAdmin) return;
     const collectionsToClear = [
       'products',
       'orders',
-      'customers',
       'workshops',
       'workshop_secrets',
       'workshop_orders',
       'workshop_enrollments',
       'workshop_memberships',
+      'analytics_events',
     ] as const;
 
     const refsToDelete: ReturnType<typeof doc>[] = [];
@@ -1031,33 +1112,23 @@ export function AdminDashboard({
       await batch.commit();
     }
 
-    try {
-      await deleteDoc(doc(db, 'integrations', 'mercadopago'));
-    } catch {
-      // Ignore if integration doc did not exist
-    }
-
-    try {
-      const idToken = await user.getIdToken();
-      await fetch('/api/mercadopago/oauth/disconnect', {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${idToken}` },
-      });
-    } catch {
-      // Ignore offline/transient error
-    }
-
     await setDoc(doc(db, 'site_config', 'main'), {
       ...DEFAULT_SITE_CONFIG,
-      mpConnected: false,
-      mpNickname: '',
-      mpSellerId: '',
+      enabledPaymentMethods: draftConfig.enabledPaymentMethods,
+      bankTransferAlias: draftConfig.bankTransferAlias,
+      bankTransferCbu: draftConfig.bankTransferCbu,
+      bankTransferHolder: draftConfig.bankTransferHolder,
+      mpConnected: Boolean(draftConfig.mpConnected),
+      mpNickname: draftConfig.mpNickname || '',
+      mpSellerId: draftConfig.mpSellerId || '',
       updatedBy: user.uid,
       updatedAt: serverTimestamp(),
     });
 
     onResetSiteConfig();
-    await refreshMpStatus();
+    if (onRefreshMpStatus) {
+      await onRefreshMpStatus();
+    }
   };
 
   const handleConfirmWipeEntireStore = async () => {
@@ -1068,7 +1139,7 @@ export function AdminDashboard({
       await clearEntireStoreDatabase();
       setConfirmWipeStore(false);
       setInviteFeedback(
-        'Base de datos vaciada por completo. Productos, pedidos, clientes, capacitaciones y Mercado Pago quedaron en 0.'
+        'Base de datos reiniciada. Productos, pedidos, capacitaciones y visitas quedaron en 0 (clientes y datos de cobro preservados).'
       );
     } catch (err) {
       handleFirestoreError(err, OperationType.DELETE, 'site_config/main');
@@ -1510,115 +1581,463 @@ export function AdminDashboard({
 
       {/* TAB 1: ANALYTICS */}
       {activeTab === 'analytics' && (
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-          <div className="lg:col-span-7 bg-[var(--sk-surface)] border border-[var(--sk-border)] rounded-2xl p-5 sm:p-6">
-            <div className="flex items-center justify-between gap-2 mb-5">
-              <div>
-                <h2 className="text-base font-semibold text-[var(--sk-text)]">
-                  Rendimiento por categoría
-                </h2>
-                <p className="text-xs text-[var(--sk-muted)]">
-                  Volumen estimado según unidades vendidas en catálogo
-                </p>
-              </div>
-            </div>
-
-            <div className="space-y-4">
-              {analytics.categoryTotals.map((row) => {
-                const widthPct = Math.max(
-                  4,
-                  Math.round((row.revenue / analytics.maxCatRevenue) * 100)
-                );
-                return (
-                  <div key={row.category}>
-                    <div className="flex items-center justify-between text-xs mb-1.5">
-                      <span className="font-medium text-[var(--sk-text)]">
-                        {row.category}{' '}
-                        <span className="text-[var(--sk-muted)] font-normal tabular-nums">
-                          · {row.units} u.
-                        </span>
-                      </span>
-                      <span className="font-mono tabular-nums font-semibold text-[var(--sk-text)]">
-                        {formatCurrency(row.revenue)}
-                      </span>
-                    </div>
-                    <svg
-                      className="w-full h-3 rounded-full overflow-hidden bg-[var(--sk-canvas)]"
-                      role="img"
-                      aria-label={`${row.category}: ${formatCurrency(row.revenue)}`}
-                    >
-                      <rect
-                        x="0"
-                        y="0"
-                        width={`${widthPct}%`}
-                        height="12"
-                        rx="6"
-                        fill="var(--sk-primary)"
-                      />
-                    </svg>
+        <div className="space-y-6">
+          {isSuperAdmin && (
+            <>
+              {/* Superadmin Visitor Funnel */}
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                <div className="bg-[var(--sk-surface)] border border-[var(--sk-border)] rounded-2xl p-5">
+                  <div className="flex items-center justify-between gap-2 mb-1">
+                    <p className="text-xs text-[var(--sk-muted)]">
+                      Personas que visitaron la página
+                    </p>
+                    <Eye className="w-4 h-4 text-[var(--sk-primary)]" />
                   </div>
-                );
-              })}
-            </div>
+                  <p className="text-2xl font-mono tabular-nums font-semibold text-[var(--sk-text)]">
+                    {analytics.uniqueVisitorsCount}
+                  </p>
+                  <p className="text-xs text-[var(--sk-muted)] mt-1 tabular-nums">
+                    {analytics.totalPageViewsCount} aperturas registradas de tienda
+                  </p>
+                </div>
 
-            <div className="mt-6 pt-5 border-t border-[var(--sk-border)] grid grid-cols-2 sm:grid-cols-4 gap-4 text-center">
-              <div>
-                <p className="text-xs text-[var(--sk-muted)]">Mercado Pago</p>
-                <p className="text-lg font-mono tabular-nums font-semibold text-[#009EE3]">
-                  {analytics.paymentBreakdown.mercadopago}
-                </p>
-              </div>
-              <div>
-                <p className="text-xs text-[var(--sk-muted)]">Tarjeta</p>
-                <p className="text-lg font-mono tabular-nums font-semibold text-[var(--sk-text)]">
-                  {analytics.paymentBreakdown.card}
-                </p>
-              </div>
-              <div>
-                <p className="text-xs text-[var(--sk-muted)]">Transferencia</p>
-                <p className="text-lg font-mono tabular-nums font-semibold text-[var(--sk-text)]">
-                  {analytics.paymentBreakdown.transfer}
-                </p>
-              </div>
-              <div>
-                <p className="text-xs text-[var(--sk-muted)]">Contra entrega</p>
-                <p className="text-lg font-mono tabular-nums font-semibold text-[var(--sk-text)]">
-                  {analytics.paymentBreakdown.cod}
-                </p>
-              </div>
-            </div>
-          </div>
+                <div className="bg-[var(--sk-surface)] border border-[var(--sk-border)] rounded-2xl p-5">
+                  <div className="flex items-center justify-between gap-2 mb-1">
+                    <p className="text-xs text-[var(--sk-muted)]">
+                      Agregaron productos a la bolsa
+                    </p>
+                    <ShoppingBag className="w-4 h-4 text-[#7852B2]" />
+                  </div>
+                  <p className="text-2xl font-mono tabular-nums font-semibold text-[var(--sk-primary)]">
+                    {analytics.uniqueCartSessionsCount}
+                  </p>
+                  <p className="text-xs text-[var(--sk-muted)] mt-1 tabular-nums">
+                    {analytics.addToCartRatePct}% de visitantes ·{' '}
+                    {analytics.totalCartActionsCount} acciones al carrito
+                  </p>
+                </div>
 
-          <div className="lg:col-span-5 bg-[var(--sk-surface)] border border-[var(--sk-border)] rounded-2xl p-5 sm:p-6">
-            <h2 className="text-base font-semibold text-[var(--sk-text)] mb-4">
-              Piezas más elegidas
-            </h2>
-            {analytics.topProducts.length === 0 ? (
-              <p className="text-xs text-[var(--sk-muted)] py-6 text-center">
-                Todavía no hay productos cargados en el catálogo.
-              </p>
-            ) : (
-              <div className="divide-y divide-[var(--sk-border)]">
-                {analytics.topProducts.map((prod) => (
-                  <div
-                    key={prod.id}
-                    className="py-3 flex items-center justify-between gap-3"
-                  >
-                    <div className="min-w-0">
-                      <p className="text-sm font-medium text-[var(--sk-text)] truncate">
-                        {prod.name}
-                      </p>
-                      <p className="text-xs text-[var(--sk-muted)] tabular-nums">
-                        {prod.salesCount} vendidas · Stock: {prod.stock}
-                      </p>
-                    </div>
-                    <span className="text-xs font-mono tabular-nums font-semibold text-[var(--sk-primary)] shrink-0">
-                      {formatCurrency(prod.price)}
+                <div className="bg-[var(--sk-surface)] border border-[var(--sk-border)] rounded-2xl p-5">
+                  <div className="flex items-center justify-between gap-2 mb-1">
+                    <p className="text-xs text-[var(--sk-muted)]">
+                      Concretaron compras
+                    </p>
+                    <TrendingUp className="w-4 h-4 text-[var(--sk-mint)]" />
+                  </div>
+                  <p className="text-2xl font-mono tabular-nums font-semibold text-[var(--sk-mint)]">
+                    {analytics.validOrdersCount}
+                  </p>
+                  <p className="text-xs text-[var(--sk-muted)] mt-1 tabular-nums">
+                    Conversión {analytics.purchaseRatePct}% ·{' '}
+                    {analytics.guestOrdersCount} sin registro
+                  </p>
+                </div>
+              </div>
+
+              {/* Superadmin 24h Views & Operations Chart */}
+              <div className="bg-[var(--sk-surface)] border border-[var(--sk-border)] rounded-2xl p-5 sm:p-6 space-y-4">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div>
+                    <h2 className="text-base font-semibold text-[var(--sk-text)]">
+                      Horarios con más vistas y operaciones (24 hs)
+                    </h2>
+                    <p className="text-xs text-[var(--sk-muted)] mt-0.5 tabular-nums">
+                      {analytics.peakViewsBucket
+                        ? `Pico de vistas: ${analytics.peakViewsBucket.label} (${analytics.peakViewsBucket.views})`
+                        : 'Sin vistas registradas aún'}{' '}
+                      ·{' '}
+                      {analytics.peakOpsBucket
+                        ? `Pico de operaciones: ${analytics.peakOpsBucket.label} (${analytics.peakOpsBucket.operations})`
+                        : 'Sin operaciones registradas aún'}
+                    </p>
+                  </div>
+
+                  <div className="flex items-center gap-4 text-xs text-[var(--sk-muted)]">
+                    <span className="inline-flex items-center gap-1.5">
+                      <span className="w-2.5 h-2.5 rounded-sm bg-[#7852B2]" />
+                      <span>Vistas</span>
+                    </span>
+                    <span className="inline-flex items-center gap-1.5">
+                      <span className="w-2.5 h-2.5 rounded-sm bg-[#2E7D6B]" />
+                      <span>Operaciones (bolsa + compras)</span>
                     </span>
                   </div>
-                ))}
+                </div>
+
+                <div className="w-full overflow-x-auto">
+                  <svg
+                    viewBox="0 0 720 170"
+                    className="w-full min-w-[540px] h-44"
+                    role="img"
+                    aria-label="Distribución horaria de vistas y operaciones"
+                  >
+                    <line
+                      x1="0"
+                      y1="140"
+                      x2="720"
+                      y2="140"
+                      stroke="var(--sk-border)"
+                      strokeWidth="1"
+                    />
+                    {analytics.hourlyBuckets.map((b, idx) => {
+                      const slotX = idx * 30;
+                      const viewHeight =
+                        b.views > 0
+                          ? Math.max(
+                              4,
+                              Math.round(
+                                (b.views / analytics.maxHourlyActivity) * 124
+                              )
+                            )
+                          : 2;
+                      const opsHeight =
+                        b.operations > 0
+                          ? Math.max(
+                              4,
+                              Math.round(
+                                (b.operations / analytics.maxHourlyActivity) *
+                                  124
+                              )
+                            )
+                          : 2;
+                      return (
+                        <g key={b.hour}>
+                          <rect
+                            x={slotX + 4}
+                            y={140 - viewHeight}
+                            width="10"
+                            height={viewHeight}
+                            rx="2"
+                            fill="#7852B2"
+                            opacity={b.views > 0 ? 0.9 : 0.16}
+                          >
+                            <title>
+                              {b.label}: {b.views} vistas
+                            </title>
+                          </rect>
+                          <rect
+                            x={slotX + 16}
+                            y={140 - opsHeight}
+                            width="10"
+                            height={opsHeight}
+                            rx="2"
+                            fill="#2E7D6B"
+                            opacity={b.operations > 0 ? 0.92 : 0.16}
+                          >
+                            <title>
+                              {b.label}: {b.operations} operaciones ({b.orders}{' '}
+                              compras)
+                            </title>
+                          </rect>
+                          {idx % 2 === 0 && (
+                            <text
+                              x={slotX + 15}
+                              y="158"
+                              textAnchor="middle"
+                              fontSize="10"
+                              fill="var(--sk-muted)"
+                              fontFamily="monospace"
+                            >
+                              {String(b.hour).padStart(2, '0')}
+                            </text>
+                          )}
+                        </g>
+                      );
+                    })}
+                  </svg>
+                </div>
               </div>
-            )}
+
+              {/* Superadmin Top Viewed vs Top Purchased */}
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+                <div className="bg-[var(--sk-surface)] border border-[var(--sk-border)] rounded-2xl p-5 sm:p-6">
+                  <div className="flex items-center justify-between gap-2 mb-4">
+                    <div>
+                      <h2 className="text-base font-semibold text-[var(--sk-text)]">
+                        Lo que más se ve
+                      </h2>
+                      <p className="text-xs text-[var(--sk-muted)]">
+                        Productos con más aperturas de detalle en la tienda
+                      </p>
+                    </div>
+                    <Eye className="w-4 h-4 text-[var(--sk-primary)]" />
+                  </div>
+
+                  {analytics.topViewedProducts.length === 0 ? (
+                    <p className="text-xs text-[var(--sk-muted)] py-6 text-center">
+                      Todavía no hay vistas de productos registradas por visitantes.
+                    </p>
+                  ) : (
+                    <div className="divide-y divide-[var(--sk-border)]">
+                      {analytics.topViewedProducts.map((item, idx) => (
+                        <div
+                          key={item.key}
+                          className="py-3 flex items-center justify-between gap-3"
+                        >
+                          <div className="flex items-center gap-3 min-w-0">
+                            <span className="w-5 text-xs font-mono tabular-nums text-[var(--sk-muted)] shrink-0">
+                              #{idx + 1}
+                            </span>
+                            {item.imageUrl ? (
+                              <div className="w-10 h-10 rounded-lg overflow-hidden border border-[var(--sk-border)] shrink-0">
+                                <SafeImage
+                                  src={item.imageUrl}
+                                  alt={item.name}
+                                  fallbackTitle={item.name}
+                                  className="w-full h-full object-cover"
+                                />
+                              </div>
+                            ) : null}
+                            <div className="min-w-0">
+                              <p className="text-sm font-medium text-[var(--sk-text)] truncate">
+                                {item.name}
+                              </p>
+                              <p className="text-xs text-[var(--sk-muted)] truncate">
+                                {item.category || 'Catálogo'}
+                                {item.price > 0
+                                  ? ` · ${formatCurrency(item.price)}`
+                                  : ''}
+                              </p>
+                            </div>
+                          </div>
+                          <span className="text-xs font-mono tabular-nums font-semibold text-[var(--sk-primary)] shrink-0">
+                            {item.views} {item.views === 1 ? 'vista' : 'vistas'}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                <div className="bg-[var(--sk-surface)] border border-[var(--sk-border)] rounded-2xl p-5 sm:p-6">
+                  <div className="flex items-center justify-between gap-2 mb-4">
+                    <div>
+                      <h2 className="text-base font-semibold text-[var(--sk-text)]">
+                        Lo que más se compra
+                      </h2>
+                      <p className="text-xs text-[var(--sk-muted)]">
+                        Unidades vendidas y facturación por diseño
+                      </p>
+                    </div>
+                    <ShoppingBag className="w-4 h-4 text-[var(--sk-mint)]" />
+                  </div>
+
+                  {analytics.topPurchasedProducts.length === 0 ? (
+                    <p className="text-xs text-[var(--sk-muted)] py-6 text-center">
+                      Todavía no hay compras concretadas en la tienda.
+                    </p>
+                  ) : (
+                    <div className="divide-y divide-[var(--sk-border)]">
+                      {analytics.topPurchasedProducts.map((item, idx) => (
+                        <div
+                          key={item.key}
+                          className="py-3 flex items-center justify-between gap-3"
+                        >
+                          <div className="flex items-center gap-3 min-w-0">
+                            <span className="w-5 text-xs font-mono tabular-nums text-[var(--sk-muted)] shrink-0">
+                              #{idx + 1}
+                            </span>
+                            {item.imageUrl ? (
+                              <div className="w-10 h-10 rounded-lg overflow-hidden border border-[var(--sk-border)] shrink-0">
+                                <SafeImage
+                                  src={item.imageUrl}
+                                  alt={item.name}
+                                  fallbackTitle={item.name}
+                                  className="w-full h-full object-cover"
+                                />
+                              </div>
+                            ) : null}
+                            <div className="min-w-0">
+                              <p className="text-sm font-medium text-[var(--sk-text)] truncate">
+                                {item.name}
+                              </p>
+                              <p className="text-xs text-[var(--sk-muted)] tabular-nums">
+                                {item.units}{' '}
+                                {item.units === 1 ? 'unidad' : 'unidades'}
+                                {item.category ? ` · ${item.category}` : ''}
+                              </p>
+                            </div>
+                          </div>
+                          <span className="text-xs font-mono tabular-nums font-semibold text-[var(--sk-mint)] shrink-0">
+                            {formatCurrency(item.revenue)}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              {/* Superadmin Joining Customers Feed (Read-Only) */}
+              <div className="bg-[var(--sk-surface)] border border-[var(--sk-border)] rounded-2xl p-5 sm:p-6">
+                <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
+                  <div>
+                    <h2 className="text-base font-semibold text-[var(--sk-text)]">
+                      Clientes que se suman ({customers.length})
+                    </h2>
+                    <p className="text-xs text-[var(--sk-muted)]">
+                      Últimos clientes registrados por orden de ingreso · Compras sin registro: {analytics.guestOrdersCount}
+                    </p>
+                  </div>
+                  <div className="inline-flex items-center gap-1.5 text-xs text-[var(--sk-muted)]">
+                    <UserCheck className="w-4 h-4 text-[var(--sk-primary)]" />
+                    <span>Vista de seguimiento (sin borrado)</span>
+                  </div>
+                </div>
+
+                {analytics.recentCustomers.length === 0 ? (
+                  <p className="text-xs text-[var(--sk-muted)] py-6 text-center">
+                    Los nuevos clientes irán apareciendo aquí a medida que se sumen con su primera compra.
+                  </p>
+                ) : (
+                  <div className="divide-y divide-[var(--sk-border)]">
+                    {analytics.recentCustomers.map((cust) => {
+                      const joinedAt = toJsDate(cust.createdAt);
+                      return (
+                        <div
+                          key={cust.id}
+                          className="py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2"
+                        >
+                          <div className="min-w-0">
+                            <p className="text-sm font-medium text-[var(--sk-text)] truncate">
+                              {cust.name}
+                            </p>
+                            <p className="text-xs text-[var(--sk-muted)] truncate">
+                              {cust.email}
+                              {cust.city ? ` · ${cust.city}` : ''}
+                              {joinedAt
+                                ? ` · Se sumó el ${joinedAt.toLocaleDateString('es-AR')}`
+                                : ''}
+                            </p>
+                          </div>
+                          <div className="flex items-center gap-3 shrink-0 text-xs tabular-nums">
+                            <span className="text-[var(--sk-muted)]">
+                              {cust.ordersCount}{' '}
+                              {cust.ordersCount === 1 ? 'compra' : 'compras'}
+                            </span>
+                            <span className="font-mono font-semibold text-[var(--sk-primary)]">
+                              {formatCurrency(cust.totalSpent)}
+                            </span>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            </>
+          )}
+
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+            <div className="lg:col-span-7 bg-[var(--sk-surface)] border border-[var(--sk-border)] rounded-2xl p-5 sm:p-6">
+              <div className="flex items-center justify-between gap-2 mb-5">
+                <div>
+                  <h2 className="text-base font-semibold text-[var(--sk-text)]">
+                    Rendimiento por categoría
+                  </h2>
+                  <p className="text-xs text-[var(--sk-muted)]">
+                    Volumen estimado según unidades vendidas en catálogo
+                  </p>
+                </div>
+              </div>
+
+              <div className="space-y-4">
+                {analytics.categoryTotals.map((row) => {
+                  const widthPct = Math.max(
+                    4,
+                    Math.round((row.revenue / analytics.maxCatRevenue) * 100)
+                  );
+                  return (
+                    <div key={row.category}>
+                      <div className="flex items-center justify-between text-xs mb-1.5">
+                        <span className="font-medium text-[var(--sk-text)]">
+                          {row.category}{' '}
+                          <span className="text-[var(--sk-muted)] font-normal tabular-nums">
+                            · {row.units} u.
+                          </span>
+                        </span>
+                        <span className="font-mono tabular-nums font-semibold text-[var(--sk-text)]">
+                          {formatCurrency(row.revenue)}
+                        </span>
+                      </div>
+                      <svg
+                        className="w-full h-3 rounded-full overflow-hidden bg-[var(--sk-canvas)]"
+                        role="img"
+                        aria-label={`${row.category}: ${formatCurrency(row.revenue)}`}
+                      >
+                        <rect
+                          x="0"
+                          y="0"
+                          width={`${widthPct}%`}
+                          height="12"
+                          rx="6"
+                          fill="var(--sk-primary)"
+                        />
+                      </svg>
+                    </div>
+                  );
+                })}
+              </div>
+
+              <div className="mt-6 pt-5 border-t border-[var(--sk-border)] grid grid-cols-2 sm:grid-cols-4 gap-4 text-center">
+                <div>
+                  <p className="text-xs text-[var(--sk-muted)]">Mercado Pago</p>
+                  <p className="text-lg font-mono tabular-nums font-semibold text-[#009EE3]">
+                    {analytics.paymentBreakdown.mercadopago}
+                  </p>
+                </div>
+                <div>
+                  <p className="text-xs text-[var(--sk-muted)]">Tarjeta</p>
+                  <p className="text-lg font-mono tabular-nums font-semibold text-[var(--sk-text)]">
+                    {analytics.paymentBreakdown.card}
+                  </p>
+                </div>
+                <div>
+                  <p className="text-xs text-[var(--sk-muted)]">Transferencia</p>
+                  <p className="text-lg font-mono tabular-nums font-semibold text-[var(--sk-text)]">
+                    {analytics.paymentBreakdown.transfer}
+                  </p>
+                </div>
+                <div>
+                  <p className="text-xs text-[var(--sk-muted)]">Contra entrega</p>
+                  <p className="text-lg font-mono tabular-nums font-semibold text-[var(--sk-text)]">
+                    {analytics.paymentBreakdown.cod}
+                  </p>
+                </div>
+              </div>
+            </div>
+
+            <div className="lg:col-span-5 bg-[var(--sk-surface)] border border-[var(--sk-border)] rounded-2xl p-5 sm:p-6">
+              <h2 className="text-base font-semibold text-[var(--sk-text)] mb-4">
+                Piezas más elegidas
+              </h2>
+              {analytics.topProducts.length === 0 ? (
+                <p className="text-xs text-[var(--sk-muted)] py-6 text-center">
+                  Todavía no hay productos cargados en el catálogo.
+                </p>
+              ) : (
+                <div className="divide-y divide-[var(--sk-border)]">
+                  {analytics.topProducts.map((prod) => (
+                    <div
+                      key={prod.id}
+                      className="py-3 flex items-center justify-between gap-3"
+                    >
+                      <div className="min-w-0">
+                        <p className="text-sm font-medium text-[var(--sk-text)] truncate">
+                          {prod.name}
+                        </p>
+                        <p className="text-xs text-[var(--sk-muted)] tabular-nums">
+                          {prod.salesCount} vendidas · Stock: {prod.stock}
+                        </p>
+                      </div>
+                      <span className="text-xs font-mono tabular-nums font-semibold text-[var(--sk-primary)] shrink-0">
+                        {formatCurrency(prod.price)}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
           </div>
         </div>
       )}
@@ -1626,143 +2045,51 @@ export function AdminDashboard({
       {/* TAB 2: FULL SITE, SHIPPING, WHATSAPP & MERCADO PAGO OAUTH */}
       {activeTab === 'site' && (
         <div className="space-y-6">
-          {/* Mercado Pago OAuth & Quick Shipping/WhatsApp Strip */}
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-            <div className="lg:col-span-7 bg-[var(--sk-surface)] border border-[var(--sk-border)] rounded-2xl p-5 space-y-3">
-              <div className="flex flex-wrap items-start justify-between gap-3">
-                <div className="flex items-start gap-3">
-                  <div className="w-10 h-10 rounded-xl bg-[#E8F4FD] text-[#009EE3] flex items-center justify-center shrink-0">
-                    <Wallet className="w-5 h-5" />
-                  </div>
-                  <div>
-                    <h2 className="text-sm font-semibold text-[var(--sk-text)]">
-                      Mercado Pago OAuth (Cobro automático)
-                    </h2>
-                    <p className="text-xs text-[var(--sk-muted)] mt-0.5">
-                      {mpStatus?.connected
-                        ? `Conectado a ${mpStatus.nickname || 'Mercado Pago'} (ID ${mpStatus.sellerId || '—'})`
-                        : mpStatus?.configured
-                          ? 'Credenciales detectadas. Vinculá tu cuenta de vendedor para automatizar cobros.'
-                          : mpStatus === null
-                            ? 'Consultando servidor de Mercado Pago (/api/mercadopago/status)...'
-                            : 'Agregá MERCADOPAGO_CLIENT_ID y MERCADOPAGO_CLIENT_SECRET en Vercel/Secrets y hacé Redeploy para activar las variables.'}
-                    </p>
-                  </div>
-                </div>
-
-                {mpStatus?.connected ? (
-                  <button
-                    type="button"
-                    disabled={mpLoading}
-                    onClick={handleDisconnectMercadoPago}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-2 min-h-[38px] bg-[#FDF1F4] border border-[#EBC7D3] text-[#9E2A4D] text-xs font-medium rounded-xl cursor-pointer"
-                  >
-                    <Link2Off className="w-3.5 h-3.5" />
-                    <span>Desconectar</span>
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    disabled={mpLoading}
-                    onClick={handleConnectMercadoPago}
-                    className="inline-flex items-center gap-1.5 px-4 py-2 min-h-[40px] bg-[#009EE3] hover:bg-[#0086C3] text-white text-xs font-medium rounded-xl transition-colors cursor-pointer"
-                  >
-                    <ExternalLink className="w-3.5 h-3.5" />
-                    <span>
-                      {mpLoading ? 'Conectando...' : 'Conectar con Mercado Pago'}
-                    </span>
-                  </button>
-                )}
+          {/* Quick Shipping, Payments & WhatsApp Summary Card (Mercado Pago OAuth now lives inside "Envío, Pagos y WhatsApp"; Redirect URI hidden) */}
+          <div className="bg-[var(--sk-surface)] border border-[var(--sk-border)] rounded-2xl p-5 flex flex-col md:flex-row md:items-center justify-between gap-4">
+            <div className="space-y-1.5">
+              <div className="flex items-center gap-2 text-[var(--sk-primary)]">
+                <Truck className="w-4 h-4" />
+                <h2 className="text-sm font-semibold text-[var(--sk-text)]">
+                  Envío, Pagos y WhatsApp directo
+                </h2>
               </div>
-
-              {mpFeedback && (
-                <p className="text-xs font-medium text-[var(--sk-primary)]">
-                  {mpFeedback}
-                </p>
-              )}
-
-              <div className="p-3 bg-[var(--sk-canvas)] border border-[var(--sk-border)] rounded-xl space-y-1.5">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-[11px] font-medium text-[var(--sk-muted)]">
-                    Redirect URI OAuth para Mercado Pago Developers:
-                  </span>
-                  <button
-                    type="button"
-                    onClick={async () => {
-                      const url =
-                        mpStatus?.callbackUrl ||
-                        `${window.location.origin}/auth/mercadopago/callback`;
-                      try {
-                        await navigator.clipboard.writeText(url);
-                      } catch {
-                        // Ignore clipboard failures
-                      }
-                      setCopiedCallback(true);
-                      window.setTimeout(() => setCopiedCallback(false), 2000);
-                    }}
-                    className="inline-flex items-center gap-1 text-[11px] font-medium text-[var(--sk-primary)] cursor-pointer"
-                  >
-                    {copiedCallback ? (
-                      <>
-                        <Check className="w-3 h-3" />
-                        <span>Copiada</span>
-                      </>
-                    ) : (
-                      <>
-                        <Copy className="w-3 h-3" />
-                        <span>Copiar URL</span>
-                      </>
-                    )}
-                  </button>
-                </div>
-                <p className="text-[11px] font-mono text-[var(--sk-text)] break-all">
-                  {mpStatus?.callbackUrl ||
-                    `${window.location.origin}/auth/mercadopago/callback`}
-                </p>
-              </div>
+              <p className="text-xs text-[var(--sk-muted)] leading-relaxed">
+                Envío actual:{' '}
+                <strong className="font-mono text-[var(--sk-text)]">
+                  {draftConfig.shippingCost === 0
+                    ? 'Gratis'
+                    : formatCurrency(draftConfig.shippingCost)}
+                </strong>
+                {draftConfig.freeShippingThreshold > 0 &&
+                draftConfig.shippingCost > 0
+                  ? ` (gratis desde ${formatCurrency(
+                      draftConfig.freeShippingThreshold
+                    )})`
+                  : ''}{' '}
+                · Mercado Pago OAuth:{' '}
+                <strong className="text-[var(--sk-text)]">
+                  {mpStatus?.connected
+                    ? `Conectado (${mpStatus.nickname || 'Mercado Pago'})`
+                    : 'Sin vincular'}
+                </strong>{' '}
+                · Alias:{' '}
+                <strong className="font-mono text-[var(--sk-text)]">
+                  {draftConfig.bankTransferAlias || 'Sin definir'}
+                </strong>{' '}
+                · WhatsApp:{' '}
+                <strong className="font-mono text-[var(--sk-text)]">
+                  {draftConfig.texts.whatsappNumber || 'Sin número cargado'}
+                </strong>
+              </p>
             </div>
-
-            <div className="lg:col-span-5 bg-[var(--sk-surface)] border border-[var(--sk-border)] rounded-2xl p-5 flex flex-col justify-between gap-3">
-              <div>
-                <div className="flex items-center gap-2 text-[var(--sk-primary)] mb-1">
-                  <Truck className="w-4 h-4" />
-                  <h2 className="text-sm font-semibold text-[var(--sk-text)]">
-                    Envío, Pagos y WhatsApp directo
-                  </h2>
-                </div>
-                <p className="text-xs text-[var(--sk-muted)] leading-relaxed">
-                  Envío actual:{' '}
-                  <strong className="font-mono text-[var(--sk-text)]">
-                    {draftConfig.shippingCost === 0
-                      ? 'Gratis'
-                      : formatCurrency(draftConfig.shippingCost)}
-                  </strong>
-                  {draftConfig.freeShippingThreshold > 0 &&
-                  draftConfig.shippingCost > 0
-                    ? ` (gratis desde ${formatCurrency(
-                        draftConfig.freeShippingThreshold
-                      )})`
-                    : ''}
-                  <br />
-                  Alias transferencia:{' '}
-                  <strong className="font-mono text-[var(--sk-text)]">
-                    {draftConfig.bankTransferAlias || 'Sin definir'}
-                  </strong>
-                  <br />
-                  WhatsApp:{' '}
-                  <strong className="font-mono text-[var(--sk-text)]">
-                    {draftConfig.texts.whatsappNumber || 'Sin número cargado'}
-                  </strong>
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setSiteEditorTab('shipping')}
-                className="self-start px-4 py-2 min-h-[38px] bg-[var(--sk-canvas)] border border-[var(--sk-primary)] text-xs font-semibold text-[var(--sk-primary)] rounded-xl cursor-pointer"
-              >
-                Configurar envíos, pagos y CBU/Alias
-              </button>
-            </div>
+            <button
+              type="button"
+              onClick={() => setSiteEditorTab('shipping')}
+              className="self-start md:self-auto px-4 py-2.5 min-h-[40px] bg-[var(--sk-canvas)] border border-[var(--sk-primary)] text-xs font-semibold text-[var(--sk-primary)] rounded-xl cursor-pointer whitespace-nowrap shrink-0"
+            >
+              Abrir Envío, Pagos y WhatsApp directo
+            </button>
           </div>
 
           <div className="bg-[var(--sk-surface)] border border-[var(--sk-border)] rounded-2xl p-5 sm:p-6 space-y-5">
@@ -1795,6 +2122,12 @@ export function AdminDashboard({
               saving={savingSiteConfig}
               isDirty={isSiteDirty}
               saveFeedback={siteSaveFeedback}
+              userRole={userRole}
+              mpStatus={mpStatus}
+              mpLoading={mpLoading}
+              mpFeedback={mpFeedback}
+              onConnectMercadoPago={onConnectMercadoPago}
+              onDisconnectMercadoPago={onDisconnectMercadoPago}
             />
           </div>
         </div>
@@ -2548,35 +2881,44 @@ export function AdminDashboard({
                         </div>
                       )}
 
-                      <div className="pt-2 border-t border-[var(--sk-border)] flex flex-wrap items-center justify-end gap-2">
-                        {custOrdersCount > 0 && (
+                      {!isSuperAdmin ? (
+                        <div className="pt-2 border-t border-[var(--sk-border)] flex flex-wrap items-center justify-end gap-2">
+                          {custOrdersCount > 0 && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setConfirmCustomerDelete({
+                                  customer: cust,
+                                  mode: 'orders_only',
+                                })
+                              }
+                              className="px-2.5 py-1.5 text-[11px] font-medium text-[#9A5B13] bg-[#FFF6E5] border border-[#F3D8A4] rounded-lg cursor-pointer"
+                            >
+                              Eliminar historial ({custOrdersCount})
+                            </button>
+                          )}
                           <button
                             type="button"
                             onClick={() =>
                               setConfirmCustomerDelete({
                                 customer: cust,
-                                mode: 'orders_only',
+                                mode: 'customer_and_orders',
                               })
                             }
-                            className="px-2.5 py-1.5 text-[11px] font-medium text-[#9A5B13] bg-[#FFF6E5] border border-[#F3D8A4] rounded-lg cursor-pointer"
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-medium text-[#9E2A4D] bg-[#FDF1F4] border border-[#EBC7D3] rounded-lg cursor-pointer"
                           >
-                            Eliminar historial ({custOrdersCount})
+                            <Trash2 className="w-3 h-3" />
+                            <span>Eliminar cliente e historial</span>
                           </button>
-                        )}
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setConfirmCustomerDelete({
-                              customer: cust,
-                              mode: 'customer_and_orders',
-                            })
-                          }
-                          className="inline-flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-medium text-[#9E2A4D] bg-[#FDF1F4] border border-[#EBC7D3] rounded-lg cursor-pointer"
-                        >
-                          <Trash2 className="w-3 h-3" />
-                          <span>Eliminar cliente e historial</span>
-                        </button>
-                      </div>
+                        </div>
+                      ) : (
+                        <div className="pt-2 border-t border-[var(--sk-border)] flex items-center justify-end gap-1.5 text-[11px] text-[var(--sk-muted)]">
+                          <Lock className="w-3 h-3" />
+                          <span>
+                            Solo Admin puede eliminar clientes o historiales
+                          </span>
+                        </div>
+                      )}
                     </div>
                   </div>
                 );
@@ -2669,7 +3011,7 @@ export function AdminDashboard({
                   className="mt-0.5 rounded accent-[var(--sk-primary)]"
                 />
                 <span className="text-xs text-[var(--sk-text)] leading-relaxed">
-                  <strong>Comenzar cuenta 100% vacía:</strong> vaciar productos, pedidos, clientes, capacitaciones y vinculaciones previas al autorizar este admin.
+                  <strong>Comenzar cuenta 100% vacía:</strong> vaciar productos, pedidos, capacitaciones y métricas previas al autorizar este admin (clientes y datos de cobro se mantienen protegidos).
                 </span>
               </label>
 
@@ -3471,7 +3813,7 @@ export function AdminDashboard({
                   ¿Vaciar toda la base de datos?
                 </h2>
                 <p className="text-xs text-[#5A506B] mt-1 leading-relaxed">
-                  Esta acción eliminará permanentemente todos los productos, pedidos, códigos de seguimiento, clientes, capacitaciones, membresías, desvinculará Mercado Pago y restaurará los textos y colores predeterminados. Las cuentas de equipo se mantendrán intactas para que empiecen 100% desde cero.
+                  Esta acción eliminará permanentemente todos los productos, pedidos, códigos de seguimiento, capacitaciones, membresías, métricas de visitas y restaurará los textos y colores predeterminados. Las cuentas de equipo, clientes y configuraciones de cobro de los administradores se mantendrán intactas.
                 </p>
               </div>
             </div>

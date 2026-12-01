@@ -19,6 +19,9 @@ import {
   Upload,
   Film,
   ExternalLink,
+  Wallet,
+  Link2Off,
+  Lock,
 } from 'lucide-react';
 import {
   BannerFitOption,
@@ -27,6 +30,7 @@ import {
   DisplayFontOption,
   GridColumnsOption,
   HeroTitleSizeOption,
+  MercadoPagoStatus,
   PaymentMethod,
   ProductAspectOption,
   SiteConfig,
@@ -34,6 +38,7 @@ import {
   SiteTheme,
   SocialHeightOption,
   SocialReelItem,
+  UserRole,
 } from '../types';
 import {
   BODY_FONT_OPTIONS,
@@ -66,6 +71,12 @@ interface SiteConfigEditorContentProps {
   saving: boolean;
   isDirty: boolean;
   saveFeedback?: string;
+  userRole?: UserRole;
+  mpStatus?: MercadoPagoStatus | null;
+  mpLoading?: boolean;
+  mpFeedback?: string;
+  onConnectMercadoPago?: () => void;
+  onDisconnectMercadoPago?: () => void;
 }
 
 const THEME_COLOR_FIELDS: { key: keyof SiteTheme; label: string }[] = [
@@ -122,7 +133,14 @@ export function SiteConfigEditorContent({
   saving,
   isDirty,
   saveFeedback,
+  userRole = 'admin',
+  mpStatus = null,
+  mpLoading = false,
+  mpFeedback = '',
+  onConnectMercadoPago,
+  onDisconnectMercadoPago,
 }: SiteConfigEditorContentProps) {
+  const isSuperAdmin = userRole === 'superadmin';
   const [newCategoryName, setNewCategoryName] = useState('');
   const [bannerUploadError, setBannerUploadError] = useState('');
   const [newReelUrl, setNewReelUrl] = useState('');
@@ -307,7 +325,7 @@ export function SiteConfigEditorContent({
           className={tabBtnClass('shipping')}
         >
           <Truck className="w-3.5 h-3.5" />
-          <span>Envíos, Pagos y WhatsApp</span>
+          <span>Envío, Pagos y WhatsApp</span>
         </button>
         <button
           type="button"
@@ -1030,14 +1048,90 @@ export function SiteConfigEditorContent({
             </div>
           </div>
 
+          {/* Mercado Pago OAuth (moved inside Envío, Pagos y WhatsApp; Redirect URI intentionally hidden) */}
+          <div className="p-4 bg-[var(--sk-canvas)] border border-[var(--sk-border)] rounded-2xl space-y-3">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div className="flex items-start gap-3">
+                <div className="w-10 h-10 rounded-xl bg-[#E8F4FD] text-[#009EE3] flex items-center justify-center shrink-0">
+                  <Wallet className="w-5 h-5" />
+                </div>
+                <div>
+                  <p className="text-xs font-semibold uppercase tracking-wider text-[var(--sk-primary)]">
+                    Mercado Pago OAuth (Cobro automático)
+                  </p>
+                  <p className="text-xs text-[var(--sk-muted)] mt-0.5">
+                    {mpStatus?.connected
+                      ? `Conectado a ${mpStatus.nickname || 'Mercado Pago'}${mpStatus.sellerId ? ` (ID ${mpStatus.sellerId})` : ''}`
+                      : mpStatus?.configured
+                        ? 'Credenciales activas. Vinculá la cuenta de vendedor para automatizar cobros y devoluciones.'
+                        : mpStatus === null
+                          ? 'Consultando estado de Mercado Pago...'
+                          : 'Agregá MERCADOPAGO_CLIENT_ID y MERCADOPAGO_CLIENT_SECRET en tu servidor para habilitar OAuth.'}
+                  </p>
+                </div>
+              </div>
+
+              {isSuperAdmin ? (
+                <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[var(--sk-surface)] border border-[var(--sk-border)] text-[11px] font-medium text-[var(--sk-muted)]">
+                  <Lock className="w-3.5 h-3.5" />
+                  <span>Administrado por Admin</span>
+                </span>
+              ) : mpStatus?.connected ? (
+                <button
+                  type="button"
+                  disabled={mpLoading || !onDisconnectMercadoPago}
+                  onClick={onDisconnectMercadoPago}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 min-h-[38px] bg-[#FDF1F4] border border-[#EBC7D3] text-[#9E2A4D] text-xs font-medium rounded-xl cursor-pointer disabled:opacity-60"
+                >
+                  <Link2Off className="w-3.5 h-3.5" />
+                  <span>Desconectar</span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  disabled={mpLoading || !onConnectMercadoPago}
+                  onClick={onConnectMercadoPago}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 min-h-[40px] bg-[#009EE3] hover:bg-[#0086C3] text-white text-xs font-medium rounded-xl transition-colors cursor-pointer disabled:opacity-60"
+                >
+                  <ExternalLink className="w-3.5 h-3.5" />
+                  <span>
+                    {mpLoading ? 'Conectando...' : 'Conectar con Mercado Pago'}
+                  </span>
+                </button>
+              )}
+            </div>
+
+            {isSuperAdmin && (
+              <p className="text-[11px] text-[var(--sk-muted)] bg-[var(--sk-surface)] border border-[var(--sk-border)] rounded-xl px-3 py-2">
+                La cuenta Superadmin no puede vincular, desvincular ni modificar datos de cobro de los administradores.
+              </p>
+            )}
+
+            {mpFeedback && (
+              <p className="text-xs font-medium text-[var(--sk-primary)]">
+                {mpFeedback}
+              </p>
+            )}
+          </div>
+
           <div className="p-4 bg-[var(--sk-canvas)] border border-[var(--sk-border)] rounded-2xl space-y-4">
-            <div>
-              <p className="text-xs font-semibold uppercase tracking-wider text-[var(--sk-primary)]">
-                Control de métodos de pago en tienda
-              </p>
-              <p className="text-xs text-[var(--sk-muted)] mt-0.5">
-                Habilitá o bloqueá cada medio de pago disponible al finalizar la compra.
-              </p>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <p className="text-xs font-semibold uppercase tracking-wider text-[var(--sk-primary)]">
+                  Control de métodos de pago en tienda
+                </p>
+                <p className="text-xs text-[var(--sk-muted)] mt-0.5">
+                  {isSuperAdmin
+                    ? 'Solo lectura para Superadmin. Cada administrador habilita o bloquea sus medios de cobro.'
+                    : 'Habilitá o bloqueá cada medio de pago disponible al finalizar la compra.'}
+                </p>
+              </div>
+              {isSuperAdmin && (
+                <span className="inline-flex items-center gap-1 text-[11px] font-medium text-[var(--sk-muted)]">
+                  <Lock className="w-3 h-3" />
+                  <span>Solo Admin</span>
+                </span>
+              )}
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
@@ -1083,16 +1177,22 @@ export function SiteConfigEditorContent({
                     </div>
                     <button
                       type="button"
-                      onClick={() =>
+                      disabled={isSuperAdmin}
+                      onClick={() => {
+                        if (isSuperAdmin) return;
                         onChangeDraft({
                           ...draftConfig,
                           enabledPaymentMethods: {
                             ...draftConfig.enabledPaymentMethods,
                             [pm.key]: !enabled,
                           },
-                        })
-                      }
-                      className={`px-3 py-1.5 min-h-[34px] rounded-lg text-xs font-semibold border transition-colors shrink-0 cursor-pointer ${
+                        });
+                      }}
+                      className={`px-3 py-1.5 min-h-[34px] rounded-lg text-xs font-semibold border transition-colors shrink-0 ${
+                        isSuperAdmin
+                          ? 'opacity-65 cursor-not-allowed'
+                          : 'cursor-pointer'
+                      } ${
                         enabled
                           ? 'bg-[#EBF7F0] border-[#C6E6D4] text-[#2E7D6B]'
                           : 'bg-[#FDF1F4] border-[#EBC7D3] text-[#9E2A4D]'
@@ -1107,13 +1207,23 @@ export function SiteConfigEditorContent({
           </div>
 
           <div className="p-4 bg-[var(--sk-canvas)] border border-[var(--sk-border)] rounded-2xl space-y-4">
-            <div>
-              <p className="text-xs font-semibold uppercase tracking-wider text-[var(--sk-primary)]">
-                Cuenta para Transferencia (CBU / Alias)
-              </p>
-              <p className="text-xs text-[var(--sk-muted)] mt-0.5">
-                Estos datos se muestran al cliente cuando elige pagar por transferencia bancaria.
-              </p>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <p className="text-xs font-semibold uppercase tracking-wider text-[var(--sk-primary)]">
+                  Cuenta para Transferencia (CBU / Alias)
+                </p>
+                <p className="text-xs text-[var(--sk-muted)] mt-0.5">
+                  {isSuperAdmin
+                    ? 'Los datos bancarios de cobro pertenecen a los administradores y no pueden editarse desde Superadmin.'
+                    : 'Estos datos se muestran al cliente cuando elige pagar por transferencia bancaria.'}
+                </p>
+              </div>
+              {isSuperAdmin && (
+                <span className="inline-flex items-center gap-1 text-[11px] font-medium text-[var(--sk-muted)]">
+                  <Lock className="w-3 h-3" />
+                  <span>Protegido</span>
+                </span>
+              )}
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
@@ -1124,6 +1234,7 @@ export function SiteConfigEditorContent({
                 <input
                   type="text"
                   maxLength={80}
+                  disabled={isSuperAdmin}
                   value={draftConfig.bankTransferAlias}
                   onChange={(e) =>
                     onChangeDraft({
@@ -1132,7 +1243,7 @@ export function SiteConfigEditorContent({
                     })
                   }
                   placeholder="SKARLATA.DYA.COSTURA"
-                  className="w-full px-3 py-2 min-h-[40px] bg-[var(--sk-surface)] border border-[var(--sk-border)] rounded-xl text-xs font-mono text-[var(--sk-text)] focus:outline-none focus:border-[var(--sk-primary)]"
+                  className="w-full px-3 py-2 min-h-[40px] bg-[var(--sk-surface)] border border-[var(--sk-border)] rounded-xl text-xs font-mono text-[var(--sk-text)] focus:outline-none focus:border-[var(--sk-primary)] disabled:opacity-65 disabled:cursor-not-allowed"
                 />
               </div>
               <div>
@@ -1142,6 +1253,7 @@ export function SiteConfigEditorContent({
                 <input
                   type="text"
                   maxLength={40}
+                  disabled={isSuperAdmin}
                   value={draftConfig.bankTransferCbu}
                   onChange={(e) =>
                     onChangeDraft({
@@ -1150,7 +1262,7 @@ export function SiteConfigEditorContent({
                     })
                   }
                   placeholder="00000031000..."
-                  className="w-full px-3 py-2 min-h-[40px] bg-[var(--sk-surface)] border border-[var(--sk-border)] rounded-xl text-xs font-mono text-[var(--sk-text)] focus:outline-none focus:border-[var(--sk-primary)]"
+                  className="w-full px-3 py-2 min-h-[40px] bg-[var(--sk-surface)] border border-[var(--sk-border)] rounded-xl text-xs font-mono text-[var(--sk-text)] focus:outline-none focus:border-[var(--sk-primary)] disabled:opacity-65 disabled:cursor-not-allowed"
                 />
               </div>
               <div>
@@ -1160,6 +1272,7 @@ export function SiteConfigEditorContent({
                 <input
                   type="text"
                   maxLength={100}
+                  disabled={isSuperAdmin}
                   value={draftConfig.bankTransferHolder}
                   onChange={(e) =>
                     onChangeDraft({
@@ -1168,7 +1281,7 @@ export function SiteConfigEditorContent({
                     })
                   }
                   placeholder="Skarlata DyA · Banco / MP"
-                  className="w-full px-3 py-2 min-h-[40px] bg-[var(--sk-surface)] border border-[var(--sk-border)] rounded-xl text-xs text-[var(--sk-text)] focus:outline-none focus:border-[var(--sk-primary)]"
+                  className="w-full px-3 py-2 min-h-[40px] bg-[var(--sk-surface)] border border-[var(--sk-border)] rounded-xl text-xs text-[var(--sk-text)] focus:outline-none focus:border-[var(--sk-primary)] disabled:opacity-65 disabled:cursor-not-allowed"
                 />
               </div>
             </div>
@@ -1740,6 +1853,12 @@ interface LiveSiteEditorProps {
   saving: boolean;
   isDirty: boolean;
   saveFeedback: string;
+  userRole?: UserRole;
+  mpStatus?: MercadoPagoStatus | null;
+  mpLoading?: boolean;
+  mpFeedback?: string;
+  onConnectMercadoPago?: () => void;
+  onDisconnectMercadoPago?: () => void;
 }
 
 export function LiveSiteEditor({
@@ -1756,6 +1875,12 @@ export function LiveSiteEditor({
   saving,
   isDirty,
   saveFeedback,
+  userRole = 'admin',
+  mpStatus = null,
+  mpLoading = false,
+  mpFeedback = '',
+  onConnectMercadoPago,
+  onDisconnectMercadoPago,
 }: LiveSiteEditorProps) {
   return (
     <div className="fixed bottom-16 md:bottom-4 right-3 left-3 md:left-auto md:w-[560px] z-40">
@@ -1803,6 +1928,12 @@ export function LiveSiteEditor({
               saving={saving}
               isDirty={isDirty}
               saveFeedback={saveFeedback}
+              userRole={userRole}
+              mpStatus={mpStatus}
+              mpLoading={mpLoading}
+              mpFeedback={mpFeedback}
+              onConnectMercadoPago={onConnectMercadoPago}
+              onDisconnectMercadoPago={onDisconnectMercadoPago}
             />
           </div>
         </div>
